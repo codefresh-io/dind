@@ -279,7 +279,12 @@ func TestFactBuildCachePruneUntil(t *testing.T) {
 		byID[r.ID] = r
 	}
 	for _, id := range r1.Report.CachesDeleted {
-		if r, ok := byID[id]; ok && (r.Shared || r.Type == "internal" || r.Type == "frontend") {
+		r, ok := byID[id]
+		if !ok {
+			t.Errorf("prune without all deleted %s, which the listing before pruning did not have", id)
+			continue
+		}
+		if r.Shared || r.Type == "internal" || r.Type == "frontend" {
 			t.Errorf("prune without all deleted %s (type %s, shared %t, %q)", id, r.Type, r.Shared, r.Description)
 		}
 	}
