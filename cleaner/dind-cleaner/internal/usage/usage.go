@@ -32,7 +32,14 @@ type View struct {
 type Meta struct {
 	Found    bool
 	PodStart time.Time
+	Written  time.Time
 	Age      time.Duration
+}
+
+// SamePod reports whether the state file was written by the pod that started
+// at podStart, that is, whether the cleaner was restarted inside that pod.
+func (m Meta) SamePod(podStart time.Time) bool {
+	return m.Found && m.PodStart.Equal(podStart)
 }
 
 type stateFile struct {
@@ -68,7 +75,7 @@ func Load(path string, now time.Time) (*Log, Meta, error) {
 	l := New()
 	maps.Copy(l.images, sf.Images)
 	maps.Copy(l.volumes, sf.Volumes)
-	return l, Meta{Found: true, PodStart: sf.PodStart, Age: max(now.Sub(info.ModTime()), 0)}, nil
+	return l, Meta{Found: true, PodStart: sf.PodStart, Written: info.ModTime(), Age: max(now.Sub(info.ModTime()), 0)}, nil
 }
 
 func (l *Log) Save(path string, podStart time.Time) error {

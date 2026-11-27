@@ -211,6 +211,30 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 	if !created.Time.After(start) {
 		t.Errorf("create event time %s is not after the subscription start %s", created.Time, start)
 	}
+
+	until := time.Now()
+	replayStart := time.Now()
+	replayed, err := ad.Replay(ctx, start, until)
+	if err != nil {
+		t.Fatalf("Replay(%s, %s): %v", start, until, err)
+	}
+	if took := time.Since(replayStart); took > 10*time.Second {
+		t.Errorf("Replay took %s, want it to end with the stored events", took)
+	}
+	var replayedCreate, replayedNetwork bool
+	for _, ev := range replayed {
+		if ev.Time.Before(start) || ev.Time.After(until) {
+			t.Errorf("replayed event %+v is outside %s..%s", ev, start, until)
+		}
+		replayedCreate = replayedCreate || ev.Type == "container" && ev.Action == "create" && ev.ID == created.ID
+		replayedNetwork = replayedNetwork || ev.Type == "network"
+	}
+	if !replayedCreate {
+		t.Errorf("Replay returned %d events without the container create event %s", len(replayed), created.ID)
+	}
+	if !replayedNetwork {
+		t.Errorf("Replay returned %d events without a network event, want every event type", len(replayed))
+	}
 }
 
 func snapshot(t *testing.T, ctx context.Context, ad *docker.Client) inventory.Snapshot {

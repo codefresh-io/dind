@@ -1,11 +1,13 @@
 package tracker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -214,15 +216,43 @@ type scriptedStream struct {
 	block  bool
 }
 
+type scriptedReplay struct {
+	events []docker.Event
+	err    error
+}
+
+type window struct{ since, until time.Time }
+
 type fakeSource struct {
 	mu      sync.Mutex
 	since   []time.Time
 	streams []scriptedStream
 	calls   chan struct{}
+	windows []window
+	replays []scriptedReplay
+	// replayErr, when set, fails every replay after the scripted ones.
+	replayErr error
 }
 
 func newSource(streams ...scriptedStream) *fakeSource {
 	return &fakeSource{streams: streams, calls: make(chan struct{}, 100)}
+}
+
+func (s *fakeSource) Replay(_ context.Context, since, until time.Time) ([]docker.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.windows)
+	s.windows = append(s.windows, window{since, until})
+	if n < len(s.replays) {
+		return s.replays[n].events, s.replays[n].err
+	}
+	return nil, s.replayErr
+}
+
+func (s *fakeSource) replayed() []window {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]window(nil), s.windows...)
 }
 
 func (s *fakeSource) Events(ctx context.Context, since time.Time) (<-chan docker.Event, <-chan error) {
@@ -269,11 +299,26 @@ func (s *fakeSource) sinces() []time.Time {
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-func runAsync(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, retry time.Duration) <-chan struct{} {
+// replayEnd is the time the fake clock reports, so the end of every catch-up.
+var replayEnd = t0.Add(-30 * time.Minute)
+
+func options(since time.Time, retry time.Duration, wake func()) Options {
+	return Options{
+		PodStart: since,
+		Covered:  since,
+		Retry:    retry,
+		Now:      func() time.Time { return replayEnd },
+		Ready:    func() {},
+		Wake:     wake,
+		Logger:   discard(),
+	}
+}
+
+func runAsync(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Run(ctx, src, l, r, wake, since, retry, discard())
+		Run(ctx, src, l, r, o)
 	}()
 	return done
 }
@@ -307,7 +352,7 @@ func TestRunReconnectsFromLastEvent(t *testing.T) {
 	l := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), func() {}, s0, 10*time.Millisecond)
+	done := runAsync(ctx, src, l, newResolver(), options(s0, 10*time.Millisecond, func() {}))
 
 	waitFor(t, func() bool { v := l.View(); return len(v.Volumes) == 2 })
 	v := l.View()
@@ -317,7 +362,7 @@ func TestRunReconnectsFromLastEvent(t *testing.T) {
 	cancel()
 	waitDone(t, done)
 	got := src.sinces()
-	if len(got) != 2 || !got[0].Equal(s0) || !got[1].Equal(t1) {
+	if len(got) != 2 || !got[0].Equal(replayEnd) || !got[1].Equal(t1) {
 		t.Fatalf("since values = %v", got)
 	}
 }
@@ -329,7 +374,7 @@ func TestRunReconnectsWhenStreamClosesWithoutError(t *testing.T) {
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), func() {}, t0, 5*time.Millisecond)
+	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, 5*time.Millisecond, func() {}))
 	waitFor(t, func() bool { return len(src.sinces()) == 2 })
 	cancel()
 	waitDone(t, done)
@@ -346,7 +391,7 @@ func TestRunKeepsStreamAfterApplyError(t *testing.T) {
 	l := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), func() {}, t0, time.Hour)
+	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() {}))
 	waitFor(t, func() bool { return len(l.View().Volumes) == 1 })
 	if n := len(src.sinces()); n != 1 {
 		t.Fatalf("Events called %d times", n)
@@ -365,7 +410,7 @@ func TestRunCallsWake(t *testing.T) {
 	l := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), func() { mu.Lock(); wakes++; mu.Unlock() }, t0, time.Hour)
+	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() { mu.Lock(); wakes++; mu.Unlock() }))
 	waitFor(t, func() bool { return len(l.View().Volumes) == 1 })
 	cancel()
 	waitDone(t, done)
@@ -380,7 +425,7 @@ func TestRunReturnsWhenCancelledDuringRetryWait(t *testing.T) {
 	src := newSource(scriptedStream{err: errors.New("boom")})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), func() {}, t0, time.Hour)
+	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
 	<-src.calls
 	time.Sleep(20 * time.Millisecond)
 	cancel()
@@ -394,8 +439,183 @@ func TestRunReturnsWhenCancelledWhileStreaming(t *testing.T) {
 	src := newSource(scriptedStream{block: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), func() {}, t0, time.Hour)
+	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
 	<-src.calls
 	cancel()
 	waitDone(t, done)
+}
+
+type readiness struct {
+	mu    sync.Mutex
+	calls int
+	views []usage.View
+	l     *usage.Log
+}
+
+func (r *readiness) ready() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	r.views = append(r.views, r.l.View())
+}
+
+func (r *readiness) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func TestCatchUpAppliesReplayBeforeReady(t *testing.T) {
+	podStart := t0.Add(-time.Hour)
+	src := newSource()
+	src.replays = []scriptedReplay{{events: []docker.Event{
+		{Type: "network", Action: "create", ID: "n1", Time: podStart.Add(time.Minute)},
+		{Type: "volume", Action: "mount", ID: "work", Time: podStart.Add(2 * time.Minute)},
+		{Type: "container", Action: "create", ID: "c1", Time: podStart.Add(3 * time.Minute)},
+	}}}
+	l := usage.New()
+	rd := &readiness{l: l}
+	o := options(podStart, time.Hour, func() {})
+	o.Ready = rd.ready
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runAsync(ctx, src, l, newResolver(), o)
+
+	<-src.calls
+	cancel()
+	waitDone(t, done)
+	if rd.count() != 1 {
+		t.Fatalf("Ready called %d times, want 1", rd.count())
+	}
+	v := rd.views[0]
+	if !v.Volumes["work"].Equal(podStart.Add(2*time.Minute)) || !v.Images["sha256:img"].Equal(podStart.Add(3*time.Minute)) {
+		t.Errorf("log at Ready = %+v, want volume work and image sha256:img from the replay", v)
+	}
+	if got := src.replayed(); len(got) != 1 || !got[0].since.Equal(podStart) || !got[0].until.Equal(replayEnd) {
+		t.Errorf("replays = %v, want one from the pod start %s to %s", got, podStart, replayEnd)
+	}
+	if got := src.sinces(); len(got) != 1 || !got[0].Equal(replayEnd) {
+		t.Errorf("live stream since = %v, want the end of the replay %s", got, replayEnd)
+	}
+}
+
+func TestCatchUpRetriesUntilReplaySucceeds(t *testing.T) {
+	src := newSource()
+	src.replays = []scriptedReplay{
+		{err: errors.New("boom")},
+		{err: context.DeadlineExceeded},
+		{events: []docker.Event{{Type: "volume", Action: "create", ID: "v", Time: t0}}},
+	}
+	l := usage.New()
+	rd := &readiness{l: l}
+	o := options(t0.Add(-time.Hour), time.Millisecond, func() {})
+	o.Ready = rd.ready
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runAsync(ctx, src, l, newResolver(), o)
+
+	<-src.calls
+	if n := len(src.replayed()); n != 3 {
+		t.Errorf("replays before the live stream = %d, want 3", n)
+	}
+	cancel()
+	waitDone(t, done)
+	if rd.count() != 1 || !rd.views[0].Volumes["v"].Equal(t0) {
+		t.Errorf("Ready called %d times with views %+v, want once with volume v", rd.count(), rd.views)
+	}
+}
+
+func TestFailingCatchUpDoesNotSignalReady(t *testing.T) {
+	src := newSource()
+	src.replayErr = errors.New("boom")
+	rd := &readiness{l: usage.New()}
+	o := options(t0, time.Millisecond, func() {})
+	o.Ready = rd.ready
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runAsync(ctx, src, usage.New(), newResolver(), o)
+
+	waitFor(t, func() bool { return len(src.replayed()) >= 5 })
+	cancel()
+	waitDone(t, done)
+	if n := len(src.replayed()); n < 5 {
+		t.Errorf("replays = %d, want at least 5", n)
+	}
+	if rd.count() != 0 {
+		t.Errorf("Ready called %d times, want 0", rd.count())
+	}
+	if n := len(src.sinces()); n != 0 {
+		t.Errorf("live stream opened %d times, want 0", n)
+	}
+}
+
+func TestReadyIsSignalledOnceAcrossReconnects(t *testing.T) {
+	src := newSource(scriptedStream{err: errors.New("boom")}, scriptedStream{err: errors.New("boom")}, scriptedStream{block: true})
+	rd := &readiness{l: usage.New()}
+	o := options(t0, time.Millisecond, func() {})
+	o.Ready = rd.ready
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runAsync(ctx, src, usage.New(), newResolver(), o)
+
+	waitFor(t, func() bool { return len(src.sinces()) == 3 })
+	cancel()
+	waitDone(t, done)
+	if n := len(src.replayed()); n != 1 {
+		t.Errorf("replays = %d, want 1: a reconnect does not replay again", n)
+	}
+	if rd.count() != 1 {
+		t.Errorf("Ready called %d times, want 1", rd.count())
+	}
+}
+
+func TestCatchUpWarnsWhenTheWindowIsLost(t *testing.T) {
+	covered := t0
+	full := func(oldest time.Time) []docker.Event {
+		events := make([]docker.Event, dockerEventBuffer)
+		for i := range events {
+			events[i] = docker.Event{Type: "network", Action: "connect", ID: "n", Time: oldest.Add(time.Duration(dockerEventBuffer-i) * time.Millisecond)}
+		}
+		events[len(events)/2].Time = oldest
+		return events
+	}
+	for _, tc := range []struct {
+		name   string
+		events []docker.Event
+		warn   bool
+	}{
+		{"full replay with a gap", full(covered.Add(time.Second)), true},
+		{"full replay without a gap", full(covered), false},
+		{"short replay", full(covered.Add(time.Second))[1:], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			src := newSource()
+			src.replays = []scriptedReplay{{events: tc.events}}
+			o := options(t0.Add(-time.Hour), time.Hour, func() {})
+			o.Covered = covered
+			o.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := runAsync(ctx, src, usage.New(), newResolver(), o)
+			<-src.calls
+			cancel()
+			waitDone(t, done)
+
+			got := strings.Count(buf.String(), "were not replayed")
+			if want := map[bool]int{true: 1, false: 0}[tc.warn]; got != want {
+				t.Fatalf("warnings = %d, want %d; log:\n%s", got, want, buf.String())
+			}
+			if tc.warn {
+				for _, field := range []string{
+					"covered=" + covered.Format(time.RFC3339Nano),
+					"oldest_replayed=" + covered.Add(time.Second).Format(time.RFC3339Nano),
+				} {
+					if !strings.Contains(buf.String(), field) {
+						t.Errorf("the warning has no %s:\n%s", field, buf.String())
+					}
+				}
+			}
+		})
+	}
 }

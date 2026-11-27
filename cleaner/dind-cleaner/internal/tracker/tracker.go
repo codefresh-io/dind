@@ -19,6 +19,23 @@ type Resolver interface {
 
 type Source interface {
 	Events(ctx context.Context, since time.Time) (<-chan docker.Event, <-chan error)
+	Replay(ctx context.Context, since, until time.Time) ([]docker.Event, error)
+}
+
+// dockerEventBuffer is how many events of all types Docker keeps for replay.
+const dockerEventBuffer = 256
+
+type Options struct {
+	PodStart time.Time
+	// Covered is the time up to which the usage log already holds every use:
+	// the last write of a state file this pod wrote, otherwise PodStart.
+	Covered time.Time
+	Retry   time.Duration
+	Now     func() time.Time
+	// Ready is called once, after the catch-up.
+	Ready  func()
+	Wake   func()
+	Logger *slog.Logger
 }
 
 // Apply records one event in the log. wake is true when the event may have created
@@ -87,21 +104,82 @@ func imageID(ctx context.Context, r Resolver, ref string) (string, error) {
 	return id, nil
 }
 
-// Run consumes events until ctx is done, reconnecting after errors.
-func Run(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, retry time.Duration, logger *slog.Logger) {
+// Run replays every event since the pod start before it calls Ready, retrying
+// until a replay completes, so that no removal decides on a log that misses a
+// use made in this pod. It then follows the live stream from the end of the
+// replay, reconnecting after errors, until ctx is done.
+func Run(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) {
+	since, ok := catchUp(ctx, src, l, r, o)
+	if !ok {
+		return
+	}
+	o.Ready()
 	for ctx.Err() == nil {
-		since = consume(ctx, src, l, r, wake, since, logger)
-		if ctx.Err() != nil {
+		since = consume(ctx, src, l, r, o.Wake, since, o.Logger)
+		if !wait(ctx, o.Retry) {
 			return
-		}
-		timer := time.NewTimer(retry)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
 		}
 	}
+}
+
+func catchUp(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) (time.Time, bool) {
+	for {
+		until := o.Now()
+		events, err := src.Replay(ctx, o.PodStart, until)
+		if err == nil {
+			for _, ev := range events {
+				record(ctx, l, r, ev, o.Logger)
+			}
+			warnIfWindowLost(events, o)
+			return until, true
+		}
+		if ctx.Err() != nil {
+			return time.Time{}, false
+		}
+		o.Logger.Warn("cannot replay the events since the pod start; retrying", "error", err)
+		if !wait(ctx, o.Retry) {
+			return time.Time{}, false
+		}
+	}
+}
+
+// warnIfWindowLost warns when a replay filled Docker's buffer and starts after
+// the time the log covers: the events in between are gone.
+func warnIfWindowLost(events []docker.Event, o Options) {
+	if len(events) < dockerEventBuffer {
+		return
+	}
+	oldest := events[0].Time
+	for _, ev := range events[1:] {
+		if ev.Time.Before(oldest) {
+			oldest = ev.Time
+		}
+	}
+	if !oldest.After(o.Covered) {
+		return
+	}
+	o.Logger.Warn("events between covered and oldest_replayed were not replayed; items used only then may be treated as cache from before this build",
+		"covered", o.Covered.UTC().Format(time.RFC3339Nano),
+		"oldest_replayed", oldest.UTC().Format(time.RFC3339Nano))
+}
+
+func wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func record(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event, logger *slog.Logger) (wake bool) {
+	wake, err := Apply(ctx, l, r, ev)
+	if err != nil {
+		logger.Warn("event not recorded", "type", ev.Type, "action", ev.Action, "id", ev.ID, "error", err)
+	}
+	return wake
 }
 
 func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, logger *slog.Logger) time.Time {
@@ -132,10 +210,7 @@ func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake fun
 				logger.Warn("event stream ended")
 				return since
 			}
-			w, err := Apply(ctx, l, r, ev)
-			if err != nil {
-				logger.Warn("event not recorded", "type", ev.Type, "action", ev.Action, "id", ev.ID, "error", err)
-			}
+			w := record(ctx, l, r, ev, logger)
 			if ev.Time.After(since) {
 				since = ev.Time
 			}

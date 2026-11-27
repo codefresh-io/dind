@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -353,6 +355,64 @@ func TestScenarioSecondPodSeesUsageLog(t *testing.T) {
 	}
 	if evs[0].ID != a2 {
 		t.Errorf("the first eviction is %s %s, want a-2 (%s)", evs[0].Kind, evs[0].ID, a2)
+	}
+}
+
+// The startup sweep must see every use since the pod start: volume work is
+// old in the state file but was mounted in this pod, and the cleaner starts
+// after that mount, so only the replay of the pod's events protects it.
+func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
+	env := NewEnv(t)
+	a := env.StartPod(t, PodOptions{Env: cleanerOff})
+	busybox := a.SeedBusybox()
+	var old []string
+	for n := 1; n <= 3; n++ {
+		old = append(old, a.ImportImage(fmt.Sprintf("old-%d", n), 1))
+	}
+	a.MustDocker("volume", "create", "work")
+	a.Stop(30 * time.Second)
+
+	b := env.StartPod(t, PodOptions{Env: map[string]string{"DISABLE_CLEANER_AGENT": "1"}})
+	saveLogsOnFailure(t, b)
+	longAgo := time.Now().Add(-1000 * time.Hour).UTC()
+	state := struct {
+		Version  int                  `json:"version"`
+		PodStart time.Time            `json:"podStart"`
+		Images   map[string]time.Time `json:"images"`
+		Volumes  map[string]time.Time `json:"volumes"`
+	}{Version: 1, PodStart: longAgo, Images: map[string]time.Time{}, Volumes: map[string]time.Time{"work": longAgo}}
+	for _, id := range old {
+		state.Images[id] = longAgo
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostDocker(bytes.NewReader(data), "exec", "-i", b.Name, "sh", "-c",
+		"mkdir -p "+filepath.Dir(binaryStatePath)+" && cat > "+binaryStatePath); err != nil {
+		t.Fatalf("pod %s: writing %s: %v", b.Name, binaryStatePath, err)
+	}
+	b.MustDocker("run", "--rm", "-v", "work:/work", busybox, "true")
+
+	run := startBinary(t, b, "CLEANER_MAX_UNUSED_AGE_HOURS=24", podStartOf(t, b))
+	run.waitLog(cleanerStartedMsg, func(log string) bool { return strings.Contains(log, cleanerStartedMsg) })
+	log := run.log()
+	t.Logf("cleaner log:\n%s", log)
+	evs := parseEvictions(t, log)
+
+	for n, id := range old {
+		if has(b, id) {
+			t.Errorf("old-%d (%s), unused for 1000 hours, was not removed by the startup sweep", n+1, id)
+		}
+		if i := indexOf(evs, evictionOf(id)); i < 0 || evs[i].Reason != "age-limit" {
+			t.Errorf("old-%d (%s) has no eviction with reason age-limit", n+1, id)
+		}
+	}
+	if absent(b, "volume", "inspect", "work") {
+		t.Error("volume work, mounted in this pod before the cleaner started, was removed")
+	}
+	if i := indexOf(evs, evictionOf("work")); i >= 0 {
+		t.Errorf("eviction %d removed volume work", i)
 	}
 }
 

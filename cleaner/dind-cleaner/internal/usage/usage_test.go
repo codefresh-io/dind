@@ -113,6 +113,12 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if meta.Age < 0 {
 		t.Errorf("Age = %v, want >= 0", meta.Age)
 	}
+	if info, err := os.Stat(path); err != nil || !meta.Written.Equal(info.ModTime()) {
+		t.Errorf("Written = %v, want the file's modification time (stat: %v, %v)", meta.Written, info, err)
+	}
+	if !meta.SamePod(p) || meta.SamePod(p.Add(time.Second)) || (Meta{PodStart: p}).SamePod(p) {
+		t.Errorf("SamePod is not true only for a found file with pod start %v", p)
+	}
 	if got.Dirty() {
 		t.Error("loaded log is dirty")
 	}

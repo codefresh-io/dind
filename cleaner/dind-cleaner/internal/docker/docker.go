@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"errors"
+	"io"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -179,12 +181,35 @@ func (c *Client) PruneNetworks(ctx context.Context) error {
 	return err
 }
 
-// Events is not bounded by the call timeout: the stream lives as long as ctx.
+// Events streams container, image and volume events from since until ctx is
+// done. It is not bounded by the call timeout: the stream lives as long as ctx.
 func (c *Client) Events(ctx context.Context, since time.Time) (<-chan Event, <-chan error) {
-	res := c.api.Events(ctx, client.EventsListOptions{
+	return c.stream(ctx, client.EventsListOptions{
 		Since:   stamp(since),
 		Filters: client.Filters{}.Add("type", "container", "image", "volume"),
 	})
+}
+
+// Replay returns the events Docker still holds from since to until, of every
+// type. Docker ends such a request by itself, so the call timeout bounds it.
+func (c *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, error) {
+	ctx, cancel := c.call(ctx)
+	defer cancel()
+	stream, errs := c.stream(ctx, client.EventsListOptions{Since: stamp(since), Until: stamp(until)})
+	var out []Event
+	for ev := range stream {
+		out = append(out, ev)
+	}
+	if err := <-errs; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// stream closes both channels on every exit path. The end of a bounded
+// request is not an error.
+func (c *Client) stream(ctx context.Context, opts client.EventsListOptions) (<-chan Event, <-chan error) {
+	res := c.api.Events(ctx, opts)
 	out := make(chan Event)
 	errs := make(chan error, 1)
 	go func() {
@@ -200,7 +225,7 @@ func (c *Client) Events(ctx context.Context, since time.Time) (<-chan Event, <-c
 					return
 				}
 			case err, ok := <-res.Err:
-				if ok && err != nil {
+				if ok && err != nil && !errors.Is(err, io.EOF) {
 					errs <- err
 				}
 				return

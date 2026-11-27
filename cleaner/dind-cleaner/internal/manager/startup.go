@@ -29,7 +29,7 @@ func (m *Manager) Startup(ctx context.Context, meta usage.Meta) error {
 	// After a restart inside the same pod, items with no entry may belong to
 	// the running build; otherwise they are cache from before it.
 	unknownAt := m.o.PodStart.Add(-time.Second)
-	if meta.Found && meta.PodStart.Equal(m.o.PodStart) {
+	if meta.SamePod(m.o.PodStart) {
 		unknownAt = m.d.Now()
 	}
 	m.d.Usage.Reconcile(snap, unknownAt)

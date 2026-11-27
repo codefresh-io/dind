@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -202,9 +203,9 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 
 	hard, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Only the loop below calls Tick and Shutdown, so they never overlap: the
-	// signal goroutine just stops the manager, arms the deadline and lets the
-	// loop leave after the current Tick.
+	// Only serve calls Startup, Tick and Shutdown, so they never overlap: the
+	// signal goroutine just stops the manager, arms the deadline and lets
+	// serve leave after the current step.
 	term := make(chan struct{})
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
@@ -220,25 +221,62 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		close(term)
 	}()
 
-	if err := m.Startup(hard, meta); err != nil {
+	covered := podStart
+	if meta.SamePod(podStart) {
+		covered = meta.Written
+	}
+	track := func(ready func()) {
+		tracker.Run(hard, client, log, client, tracker.Options{
+			PodStart: podStart,
+			Covered:  covered,
+			Retry:    cfg.EventsRetryInterval,
+			Now:      time.Now,
+			Ready:    ready,
+			Wake:     m.Wake,
+			Logger:   logger,
+		})
+	}
+	ticker := time.NewTicker(cfg.CheckInterval)
+	defer ticker.Stop()
+	return serve(hard, m, track, meta, term, ticker.C, logger)
+}
+
+type lifecycle interface {
+	Startup(ctx context.Context, meta usage.Meta) error
+	Tick(ctx context.Context)
+	Shutdown(ctx context.Context)
+}
+
+// serve starts the tracker and runs the startup routine only once the
+// tracker's catch-up is complete, so the startup sweep and every pass see the
+// uses made in this pod before the cleaner started. Termination at any point
+// runs the shutdown routine.
+func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usage.Meta, term <-chan struct{}, ticks <-chan time.Time, logger *slog.Logger) int {
+	ready := make(chan struct{})
+	var once sync.Once
+	go track(func() { once.Do(func() { close(ready) }) })
+	select {
+	case <-ready:
+	case <-term:
+		m.Shutdown(ctx)
+		return 0
+	}
+
+	if err := m.Startup(ctx, meta); err != nil {
 		logger.Error("startup failed", "error", err)
 		return 1
 	}
-	go tracker.Run(hard, client, log, client, m.Wake, podStart, cfg.EventsRetryInterval, logger)
-
-	ticker := time.NewTicker(cfg.CheckInterval)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-term:
-			m.Shutdown(hard)
+			m.Shutdown(ctx)
 			return 0
 		default:
 		}
-		m.Tick(hard)
+		m.Tick(ctx)
 		select {
 		case <-term:
-		case <-ticker.C:
+		case <-ticks:
 		}
 	}
 }

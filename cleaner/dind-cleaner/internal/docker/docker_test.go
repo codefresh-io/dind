@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,79 @@ func TestIsNotFound(t *testing.T) {
 	}
 	if IsNotFound(context.DeadlineExceeded) {
 		t.Error("IsNotFound(context.DeadlineExceeded) = true, want false")
+	}
+}
+
+func TestReplayReturnsStoredEventsOfEveryType(t *testing.T) {
+	since := time.Unix(1700000000, 0)
+	until := time.Unix(1700000100, 500)
+	var query url.Values
+	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"Type":"network","Action":"create","Actor":{"ID":"n1"},"timeNano":1700000001000000000}` + "\n" +
+			`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":1700000002000000000}` + "\n"))
+	})
+
+	got, err := c.Replay(context.Background(), since, until)
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	want := []Event{
+		{Type: "network", Action: "create", ID: "n1", Time: time.Unix(1700000001, 0)},
+		{Type: "volume", Action: "mount", ID: "v1", Time: time.Unix(1700000002, 0)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Replay = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].Type != want[i].Type || got[i].Action != want[i].Action || got[i].ID != want[i].ID || !got[i].Time.Equal(want[i].Time) {
+			t.Errorf("event %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if query.Get("since") != "1700000000.000000000" || query.Get("until") != "1700000100.000000500" {
+		t.Errorf("query since=%q until=%q, want 1700000000.000000000 and 1700000100.000000500", query.Get("since"), query.Get("until"))
+	}
+	if f := query.Get("filters"); f != "" {
+		t.Errorf("query filters = %q, want none", f)
+	}
+}
+
+func TestReplayAppliesTimeout(t *testing.T) {
+	c := newTestClient(t, 50*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+
+	start := time.Now()
+	if _, err := c.Replay(context.Background(), time.Unix(1, 0), time.Unix(2, 0)); err == nil {
+		t.Error("Replay of a stream that never ends returned no error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Replay returned after %s, want under 2s", elapsed)
+	}
+}
+
+func TestEventsEndWithoutErrorWhenDockerClosesTheStream(t *testing.T) {
+	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("filters"); !strings.Contains(got, "container") {
+			t.Errorf("query filters = %q, want the type filter", got)
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"Type":"container","Action":"start","Actor":{"ID":"c1","Attributes":{"image":"alpine"}},"timeNano":5}` + "\n"))
+	})
+
+	events, errs := c.Events(context.Background(), time.Unix(1, 0))
+	var got []Event
+	for ev := range events {
+		got = append(got, ev)
+	}
+	if len(got) != 1 || got[0].ID != "c1" || got[0].Image != "alpine" {
+		t.Errorf("events = %+v, want the start of c1 with image alpine", got)
+	}
+	if err, ok := <-errs; ok || err != nil {
+		t.Errorf("errs = %v (open %t), want closed without an error", err, ok)
 	}
 }
