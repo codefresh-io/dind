@@ -1,0 +1,30 @@
+cleaner/dind-cleaner/integration/binary_test.go
+  s_a87550ddb4aa08::t_d52a664a671aac 83
+run.sh
+  s_a87550ddb4aa08::t_8988fd87dc0da7 55-84,99-112,190-198,251,254,292-295
+cleaner/dind-cleaner/integration/harness_test.go
+  s_a87550ddb4aa08::t_0e69b322ba2602 214-293
+cleaner/dind-cleaner/integration/lifecycle_test.go
+  s_a87550ddb4aa08::t_5d71aff643b303 1-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "338bb9d14134d4a7a0ff835b006d5e73a6ca9526",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
