@@ -5,7 +5,6 @@ go 1.26.0
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/docker/go-units v0.5.0
-	github.com/golang/glog v1.2.5
 	github.com/moby/moby/api v1.56.1
 	github.com/moby/moby/client v0.6.2
 )

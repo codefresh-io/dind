@@ -17,279 +17,237 @@ limitations under the License.
 package main
 
 import (
-	"bufio"
 	"context"
 	"flag"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
 	"time"
 
-	"github.com/golang/glog"
-	"github.com/moby/moby/client"
+	"github.com/codefresh-io/dind-cleaner/internal/config"
+	"github.com/codefresh-io/dind-cleaner/internal/daemonconfig"
+	"github.com/codefresh-io/dind-cleaner/internal/disk"
+	"github.com/codefresh-io/dind-cleaner/internal/docker"
+	"github.com/codefresh-io/dind-cleaner/internal/manager"
+	"github.com/codefresh-io/dind-cleaner/internal/report"
+	"github.com/codefresh-io/dind-cleaner/internal/tracker"
+	"github.com/codefresh-io/dind-cleaner/internal/usage"
 )
 
-func readFileLines(path string) ([]string, error) {
-	var lines []string
-	if path == "" {
-		return lines, nil
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	return lines, scanner.Err()
-}
-
-var dryRun *bool
-
-const (
-	cmdImages = "images"
-
-	statusFound               = "found"
-	statusRemoved             = "removed"
-	statusRetainedByList      = "retainedByList"
-	statusRetainedByDate      = "retainedByDate"
-	statusChildRetained       = "childRetained"
-	statusChildFailedToRemove = "childFailedToRemove"
-	statusFailedToRemove      = "failedToRemove"
-)
-
-func _stringInList(list []string, s string) bool {
-	for _, a := range list {
-		if a == s {
-			return true
-		}
-	}
-	return false
-}
-
-func cleanImages(retainedImagesList []string, retainPeriod int64) {
-	glog.Infof("Entering cleanImages, length of retainedImagesList = %d", len(retainedImagesList))
-
-	cli, err := client.New(
-		client.FromEnv,
-	)
-	if err != nil {
-		panic(err)
-	}
-
-	type imageToCleanStruct = struct {
-		ID          string
-		Created     int64
-		ParentID    string
-		status      string
-		tags        []string
-		childrenIDs map[string]string
-		size        int64
-	}
-
-	/*
-		Purpose: remove images starting from first child excluding ids in retainedImagesList
-		Logic:
-		1. get All images (with All=true)
-		2. fill map of imageToCleanStruct - for each image fill its children in the map of [id]"status"
-		3. find images with no children
-		4. loop by found images with no children and delete them, then update childrenList of whole map of imageToCleanStruct.
-		   Skip deletion for images in retainedImagesList
-		--- Repeat 3-4 until images to delete found
-
-	*/
-
-	// 1. Get All Images
-	ctx := context.Background()
-	imagesFullList, err := cli.ImageList(ctx, client.ImageListOptions{All: true})
-	if err != nil {
-		panic(err)
-	}
-
-	glog.Infof("Found %d images in docker", len(imagesFullList.Items))
-
-	currentTs := time.Now().Unix()
-	// 2. fill map of imageToCleanStruct
-	images := make(map[string]*imageToCleanStruct)
-	for _, img := range imagesFullList.Items {
-		images[img.ID] = &imageToCleanStruct{
-			ID:          img.ID,
-			Created:     img.Created,
-			ParentID:    img.ParentID,
-			status:      statusFound,
-			tags:        img.RepoTags,
-			size:        img.Size,
-			childrenIDs: make(map[string]string),
-		}
-	}
-
-	glog.Infof("Calculating child images ...")
-	for imageID, img := range images {
-		if img.ParentID != "" {
-			parentImage, parentImageInList := images[img.ParentID]
-			if parentImageInList {
-				parentImage.childrenIDs[imageID] = statusFound
-			}
-		}
-	}
-
-	// Loop until found some imagesToDelete
-	var imagesToDelete []string
-	loopCount := 0
-	for {
-		imagesToDelete = nil
-		loopCount++
-		// 3. finding all images with no children
-		glog.Infof("\n\n#################\n------ Loop %d - finding images without any children to remove ...", loopCount)
-		for imageID, img := range images {
-			if len(img.childrenIDs) == 0 && (img.status == statusFound || img.status == statusChildFailedToRemove) {
-				imagesToDelete = append(imagesToDelete, imageID)
-			}
-		}
-
-		if len(imagesToDelete) == 0 {
-			glog.Infof("Stopping - no images leave to remove ...")
-			break
-		}
-
-		// 4. Loop by found images and delete|retain , then update whole images map
-		glog.Infof("Found %d images with no children", len(imagesToDelete))
-		for _, imageID := range imagesToDelete {
-			glog.Infof("\n     Check if to remove image %s - %v", imageID, images[imageID].tags)
-			// checking if image in retained list
-
-			if _stringInList(retainedImagesList, imageID) {
-				glog.Infof("   Skiping image %s - %v , it appears in retained list", imageID, images[imageID].tags)
-				images[imageID].status = statusRetainedByList
-			} else if retainPeriod > 0 && images[imageID].Created > 0 && images[imageID].Created < currentTs &&
-				currentTs-images[imageID].Created < retainPeriod {
-
-				glog.Infof("   Skiping image %s - %v , its created more than retainPeriod %d seconds ago", imageID, images[imageID].tags, retainPeriod)
-				images[imageID].status = statusRetainedByDate
-			} else {
-				glog.Infof("   Deleting image %s - %v", imageID, images[imageID].tags)
-				// add image delete here
-				var err error
-				if !*dryRun {
-					_, err = cli.ImageRemove(ctx, imageID, client.ImageRemoveOptions{Force: true, PruneChildren: false})
-				} else {
-					glog.Infof("DRY RUN - do not actually delete")
-				}
-
-				if err == nil {
-					glog.Infof("   image %s - %v has been deleted", imageID, images[imageID].tags)
-					images[imageID].status = statusRemoved
-				} else {
-					glog.Infof("   FAILED to delete image %s - %v - %v", imageID, images[imageID].tags, err)
-					images[imageID].status = statusFailedToRemove
-				}
-			}
-
-			glog.Infof("   setting image status to %s", images[imageID].status)
-			for _, img := range images {
-				if _, ok := img.childrenIDs[imageID]; ok {
-					if images[imageID].status == statusRemoved {
-						glog.Infof("       deleting the child from parent image %s - %v", img.ID, img.tags)
-						delete(img.childrenIDs, imageID)
-					} else if images[imageID].status == statusRetainedByList || images[imageID].status == statusRetainedByDate {
-						glog.Infof("       setting child status %s for image %s - %v", images[imageID].status, img.ID, img.tags)
-						img.childrenIDs[imageID] = images[imageID].status
-						img.status = statusChildRetained
-
-					} else if images[imageID].status == statusFailedToRemove {
-						glog.Infof("       setting child status %s and deleting the from parent image %s - %v", images[imageID].status, img.ID, img.tags)
-						delete(img.childrenIDs, imageID)
-						img.status = statusChildFailedToRemove
-					}
-				}
-			}
-		}
-	}
-
-	glog.Info("\n################\nPrinting results ..")
-	var totalImagesSize, removedSize, retainedByListSize, retainedByDateSize, failedToRemoveSize int64
-	for _, img := range images {
-		glog.Infof("%s: %v - %s, size = %d", img.status, img.tags, img.ID, img.size)
-		for childID, childStatus := range img.childrenIDs {
-			glog.Infof("      Child: %s - %s (grandchild retained)", childID, childStatus)
-		}
-
-		totalImagesSize += img.size
-		switch img.status {
-		case statusRemoved:
-			removedSize += img.size
-		case statusRetainedByList:
-			retainedByListSize += img.size
-		case statusRetainedByDate:
-			retainedByDateSize += img.size
-		case statusFailedToRemove:
-			failedToRemoveSize += img.size
-		}
-	}
-
-	glog.Infof("\n-----------\n"+
-		"    total images shared size: %.3f Mb \n"+
-		"         removed shared size: %.3f  Mb \n"+
-		"retained shared by list size: %.3f  Mb \n"+
-		"retained shared by date size: %.3f  Mb \n"+
-		"       failed to remove size: %.3f  Mb ",
-		float64(totalImagesSize)/1024/1024.0,
-		float64(removedSize)/1024/1024.0,
-		float64(retainedByListSize)/1024/1024.0,
-		float64(retainedByDateSize)/1024/1024.0,
-		float64(failedToRemoveSize)/1024/1024.0)
-}
-
-func main() {
-
-	usage := `
-Usage: dind-cleaner <command> [options]
+const usageText = `Usage: dind-cleaner <command> [options]
 
 Commands:
-	images [--retained-images-file] [--dry-run]	
+  daemon-config --input <file> --output <file> --data-root <dir>
+      Write the effective dockerd config, with the BuildKit GC backstop.
+  run --data-root <dir> --stat-dir <dir> --pod-start <unix seconds>
+      Run the cleaner until SIGTERM or SIGINT.
 `
-	flag.Parse()
-	flag.Set("v", "4")
-	flag.Set("alsologtostderr", "true")
-	validCommands := []string{"images"}
-	if len(os.Args) < 2 {
-		glog.Errorf("%s", usage)
-		os.Exit(2)
-	} else if !_stringInList(validCommands, os.Args[1]) {
-		glog.Errorf("Invalid command %s\n%s", os.Args[1], usage)
-		os.Exit(2)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout))
+}
+
+func run(args []string, getenv func(string) string, stdout io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usageText)
+		return 2
 	}
-
-	imagesCommand := flag.NewFlagSet("images", flag.ExitOnError)
-	retainedImagesListFile := imagesCommand.String("retained-images-file", "", "Retained images list file")
-	imageRetainPeriod := imagesCommand.Int64("image-retain-period", 86400, "image retain period")
-
-	dryRun = imagesCommand.Bool("dry-run", false, "dry run - only print actions")
-
-	switch os.Args[1] {
-	case "images":
-		imagesCommand.Parse(os.Args[2:])
-		imagesCommand.Set("v", "4")
+	logger := slog.New(slog.NewTextHandler(stdout, nil)).With("component", "dind-cleaner")
+	switch args[0] {
+	case "daemon-config":
+		return daemonConfigCommand(args[1:], getenv, stdout, logger)
+	case "run":
+		return runCommand(args[1:], getenv, stdout, logger)
 	default:
-		glog.Errorf("%q is not valid command.\n", os.Args[1])
-		os.Exit(2)
+		fmt.Fprintf(stdout, "unknown command %q\n\n%s", args[0], usageText)
+		return 2
+	}
+}
+
+func newFlags(name string, stdout io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	fs.Usage = func() { fmt.Fprint(stdout, usageText) }
+	return fs
+}
+
+func dataRootFlag(fs *flag.FlagSet, getenv func(string) string) *string {
+	def := getenv("DOCKERD_DATA_ROOT")
+	if def == "" {
+		def = "/var/lib/docker"
+	}
+	return fs.String("data-root", def, "Docker data root")
+}
+
+func logConfigNotes(logger *slog.Logger, cfg config.Config) {
+	for _, note := range cfg.Notes {
+		logger.Info(note)
+	}
+}
+
+func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) int {
+	fs := newFlags("daemon-config", stdout)
+	input := fs.String("input", "/etc/docker/daemon.json", "daemon.json to read")
+	output := fs.String("output", "", "effective daemon.json to write")
+	dataRoot := dataRootFlag(fs, getenv)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *output == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return 2
 	}
 
-	if os.Getenv("CLEANER_DRY_RUN") != "" {
-		*dryRun = true
+	cfg := config.Load(getenv)
+	logConfigNotes(logger, cfg)
+	if !cfg.Enabled {
+		logger.Info("cleaner is disabled; no effective daemon.json written")
+		return 0
 	}
-
-	glog.Infof("\n----------------\n Started dind-cleaner")
-
-	glog.Infof("First verson - only image cleaner. "+
-		"retainedImagesListFile = %s "+
-		"retainedImagesPeriod = %d "+
-		"dry-run = %t", *retainedImagesListFile, *imageRetainPeriod, *dryRun)
-
-	retainedImagesList, err := readFileLines(*retainedImagesListFile)
+	s, err := disk.Read(*dataRoot)
 	if err != nil {
-		glog.Errorf("Failed to read file %s: %v", *retainedImagesListFile, err)
+		logger.Error("cannot read the data root", "error", err)
+		return 1
 	}
-	cleanImages(retainedImagesList, *imageRetainPeriod)
+	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
+	for _, note := range notes {
+		logger.Info(note)
+	}
+	in, err := os.ReadFile(*input)
+	if err != nil {
+		logger.Error("cannot read daemon.json", "error", err)
+		return 1
+	}
+	out, customerGC, err := daemonconfig.Generate(in, th, s.TotalBytes, s.ReservedBytes)
+	if err != nil {
+		logger.Error("cannot generate daemon.json", "input", *input, "error", err)
+		return 1
+	}
+	if err := os.WriteFile(*output, out, 0o644); err != nil {
+		logger.Error("cannot write daemon.json", "error", err)
+		return 1
+	}
+	if customerGC {
+		logger.Info("the customer's GC rules are in effect", "output", *output)
+	} else {
+		logger.Info("BuildKit GC backstop added", "output", *output)
+	}
+	return 0
+}
+
+func runCommand(args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) int {
+	fs := newFlags("run", stdout)
+	dataRoot := dataRootFlag(fs, getenv)
+	statDir := fs.String("stat-dir", getenv("DIND_VOLUME_STAT_DIR"), "stat directory (default <data-root>/dind-volume)")
+	podStartArg := fs.String("pod-start", "", "pod start time in unix seconds (default now)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return 2
+	}
+	if *statDir == "" {
+		*statDir = filepath.Join(*dataRoot, "dind-volume")
+	}
+
+	cfg := config.Load(getenv)
+	logConfigNotes(logger, cfg)
+	if !cfg.Enabled {
+		logger.Info("cleaner is disabled")
+		return 0
+	}
+	podStart := parsePodStart(*podStartArg, logger)
+
+	readDisk := func() (disk.Stat, error) { return disk.Read(*dataRoot) }
+	s, err := readDisk()
+	if err != nil {
+		logger.Error("cannot read the data root", "error", err)
+		return 1
+	}
+	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
+	for _, note := range notes {
+		logger.Info(note)
+	}
+	statePath := filepath.Join(*statDir, "cleaner", "state.json")
+	log, meta, err := usage.Load(statePath, time.Now())
+	if err != nil {
+		logger.Error("cannot load the usage log; starting empty", "error", err)
+	}
+	client, err := docker.NewClient(cfg.DockerTimeout)
+	if err != nil {
+		logger.Error("cannot create the Docker client", "error", err)
+		return 1
+	}
+
+	m := manager.New(manager.Options{
+		Config:     cfg,
+		Thresholds: th,
+		PodStart:   podStart,
+		StatDir:    *statDir,
+		StatePath:  statePath,
+	}, manager.Deps{
+		Docker:   client,
+		Disk:     readDisk,
+		Usage:    log,
+		Reporter: report.NewLog(logger),
+		Logger:   logger,
+		Now:      time.Now,
+	})
+
+	hard, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Only the loop below calls Tick and Shutdown, so they never overlap: the
+	// signal goroutine just stops the manager, arms the deadline and lets the
+	// loop leave after the current Tick.
+	term := make(chan struct{})
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+		case <-hard.Done():
+			return
+		}
+		m.Stop()
+		time.AfterFunc(cfg.ShutdownTimeout, cancel)
+		close(term)
+	}()
+
+	if err := m.Startup(hard, meta); err != nil {
+		logger.Error("startup failed", "error", err)
+		return 1
+	}
+	go tracker.Run(hard, client, log, client, m.Wake, podStart, cfg.EventsRetryInterval, logger)
+
+	ticker := time.NewTicker(cfg.CheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-term:
+			m.Shutdown(hard)
+			return 0
+		default:
+		}
+		m.Tick(hard)
+		select {
+		case <-term:
+		case <-ticker.C:
+		}
+	}
+}
+
+func parsePodStart(value string, logger *slog.Logger) time.Time {
+	if secs, err := strconv.ParseInt(value, 10, 64); err == nil && secs > 0 {
+		return time.Unix(secs, 0)
+	}
+	now := time.Now()
+	logger.Info("--pod-start is not a positive integer; using now", "value", value, "pod_start", now.Unix())
+	return now
 }
