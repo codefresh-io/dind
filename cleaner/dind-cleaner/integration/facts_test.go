@@ -539,3 +539,47 @@ func (l *eventLog) dump(from int) string {
 	}
 	return b.String()
 }
+
+// TestFactBuildKitBaseImage pins what the usage log can see of an image used
+// only as the FROM base of a BuildKit build, and what evicting it costs.
+func TestFactBuildKitBaseImage(t *testing.T) {
+	p, busybox := startFactPod(t)
+	ctx := t.Context()
+	p.MustDocker("rmi", busyboxImage, busybox)
+	p.MustDocker("pull", busybox)
+	base, err := p.API.ImageInspect(ctx, busybox)
+	if err != nil {
+		t.Fatalf("inspecting %s: %v", busybox, err)
+	}
+	baseID := base.ID
+	dockerfile := blobDockerfile(busybox, 1, 1)
+
+	typeFilter := client.Filters{}.Add("type", "container", "image", "volume")
+	seen := watchEvents(t, p, client.EventsListOptions{Filters: typeFilter})
+	before := seen.len()
+	p.BuildKit(dockerfile, "--output", "type=cacheonly")
+	during := seen.quiet(5 * time.Second)[before:]
+	for _, m := range during {
+		t.Logf("event during the first build: %s %s %q %v", m.Type, m.Action, m.Actor.ID, m.Actor.Attributes)
+		if m.Type == events.ContainerEventType {
+			t.Errorf("the BuildKit build emitted container event %s %q", m.Action, m.Actor.ID)
+		}
+		if m.Type == events.ImageEventType && (m.Actor.ID == baseID || m.Actor.ID == busybox || m.Actor.Attributes["name"] == busybox) {
+			t.Errorf("the BuildKit build emitted image event %s for its base %s", m.Action, busybox)
+		}
+	}
+
+	if _, err := p.API.ImageRemove(ctx, baseID, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
+		t.Fatalf("removing the base image %s by ID with force: %v", baseID, err)
+	}
+	if _, err := p.API.ImageInspect(ctx, baseID); err == nil {
+		t.Fatalf("the base image %s is still there after its removal", baseID)
+	}
+	before = seen.len()
+	p.BuildKit(dockerfile, "--output", "type=cacheonly")
+	for _, m := range seen.quiet(5 * time.Second)[before:] {
+		t.Logf("event during the build after the removal: %s %s %q %v", m.Type, m.Action, m.Actor.ID, m.Actor.Attributes)
+	}
+	_, err = p.API.ImageInspect(ctx, baseID)
+	t.Logf("after the second build the base image is listed again: %t", err == nil)
+}
