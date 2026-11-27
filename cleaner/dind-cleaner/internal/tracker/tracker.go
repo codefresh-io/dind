@@ -174,7 +174,7 @@ func wait(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func record(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event, logger *slog.Logger) (wake bool) {
+func record(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event, logger *slog.Logger) bool {
 	wake, err := Apply(ctx, l, r, ev)
 	if err != nil {
 		logger.Warn("event not recorded", "type", ev.Type, "action", ev.Action, "id", ev.ID, "error", err)
