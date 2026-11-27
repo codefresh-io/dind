@@ -43,7 +43,7 @@ The spec's "Left to the builder" items, settled here.
 - **Build-cache prune is bounded.** Each prune passes the `until` cutoff the spec describes and `MaxUsedSpace` = (size of all unshared records) − (bytes still short of the pass target), so one call frees about what is needed. `TestFactBuildCachePruneBound` confirms the semantics before any code depends on them.
 - **Integration data root:** a 1 GiB sparse file on a named Docker volume, formatted ext4 and loop-mounted at `/var/lib/docker` inside the privileged pod container before `run.sh` starts. It is a real filesystem with real inode limits, and it survives across "pods", which are successive containers on the same volume.
 - **Unit-test workflow:** `.github/workflows/unit-tests.yaml`, on every pull request, Go version from `go.mod`.
-- **Free space basis:** free bytes = `Bavail × Bsize`, total = `Blocks × Bsize`, inodes = `Ffree` / `Files`. This is what `df` prints as available and total.
+- **Free space basis:** free bytes = `Bavail × Bsize`, total = `Blocks × Bsize`, inodes = `Ffree` / `Files`. This is what `df` prints as available and total. The root reserve is `(Bfree − Bavail) × Bsize`, never negative; only the BuildKit backstop uses it (user decision, 2026-11-28).
 - **Sizes** are parsed with `units.RAMInBytes`, so `5GB` means 5 × 2³⁰ bytes, as in Docker's own `daemon.json`. A value ending in `%` is a percentage and must be greater than 0 and less than 100.
 - **Inode levels mirror space levels.** "Below a level" means space or inodes are below it. "At target" means both are at or above it.
 - **`dind-cleaner run` exit codes:** 0 when the cleaner is disabled or after a completed SIGTERM shutdown; 1 otherwise. `run.sh` restarts it only on a non-zero exit.
@@ -300,7 +300,7 @@ Six cache-only builds of 20 MiB, n = 1..6, 1 second apart.
 
 - [ ] **Step 5: Write `TestFactBackstopInert`**
 
-Start and stop a throwaway pod on the Env to format the disk and read `total` from `Disk()`. Start the real pod with `DaemonJSON` = `DefaultDaemonJSON` plus `"builder":{"gc":{"enabled":true,"policy":[{"all":true,"minFreeSpace":"<total/20>","maxUsedSpace":"<total>"}]}}`.
+Start and stop a throwaway pod on the Env to format the disk and read `total` from `Disk()`. Read the root reserve too, with a new harness helper `func (p *Pod) Reserved() int64` (`stat -f -c '%f %a %S'`: free blocks minus available blocks, times block size). Start the real pod with `DaemonJSON` = `DefaultDaemonJSON` plus `"builder":{"gc":{"enabled":true,"policy":[{"all":true,"minFreeSpace":"<total/20 + reserve>","maxUsedSpace":"<total>"}]}}`. BuildKit counts the root reserve as free, so the reserve is added to make the rule act at 5% free as `df` shows it.
 
 ```go
 // Phase A, inert above the level: four cache-only 20 MiB builds; ids := IDs of records with InUse == false.
@@ -495,18 +495,23 @@ Expected: exit 0, `ok  github.com/codefresh-io/dind-cleaner/internal/config`.
 
 ```go
 package disk
-type Stat struct{ TotalBytes, FreeBytes, TotalInodes, FreeInodes int64 }
+type Stat struct {
+	TotalBytes, FreeBytes    int64
+	ReservedBytes            int64 // root reserve: (Bfree − Bavail) × Bsize, never negative
+	TotalInodes, FreeInodes  int64
+}
 func Read(path string) (Stat, error) // syscall.Statfs; see Free space basis
 
 package daemonconfig
-func Generate(input []byte, th config.Thresholds, totalBytes int64) (output []byte, customGC bool, err error)
+func Generate(input []byte, th config.Thresholds, totalBytes, reservedBytes int64) (output []byte, customGC bool, err error)
 ```
 
 - [ ] **Step 1: Write the failing tests**
 
 ```go
 func TestRead(t *testing.T) {
-	// s, err := Read(t.TempDir()): err == nil; s.TotalBytes > 0; 0 <= s.FreeBytes <= s.TotalBytes
+	// s, err := Read(t.TempDir()): err == nil; s.TotalBytes > 0; 0 <= s.FreeBytes <= s.TotalBytes;
+	//   s.ReservedBytes >= 0; s.FreeBytes + s.ReservedBytes <= s.TotalBytes
 	// _, err = Read(filepath.Join(t.TempDir(), "missing")): err != nil
 }
 
@@ -514,10 +519,11 @@ var th = config.Thresholds{Space: config.Triple{Min: 200, Target: 250, Emergency
 
 func TestGenerateAddsBackstop(t *testing.T) {
 	in := `{"hosts":["unix:///var/run/docker.sock"],"builder":{"entitlements":{"network-host":true}}}`
-	out, custom, err := Generate([]byte(in), th, 1000)
+	out, custom, err := Generate([]byte(in), th, 1000, 30)
 	// err == nil; !custom; out decodes to a JSON object where
 	//   hosts and builder.entitlements equal the input's
-	//   builder.gc == {"enabled":true,"policy":[{"all":true,"minFreeSpace":"50","maxUsedSpace":"1000"}]}
+	//   builder.gc == {"enabled":true,"policy":[{"all":true,"minFreeSpace":"80","maxUsedSpace":"1000"}]}
+	// with reservedBytes 0 → minFreeSpace "50"
 }
 func TestGenerateEmptyObject(t *testing.T) { /* `{}` → builder.gc as above, !custom */ }
 func TestGenerateKeepsCustomerGC(t *testing.T) {
@@ -536,7 +542,7 @@ Expected: FAIL, undefined symbols.
 
 - [ ] **Step 3: Implement both packages**
 
-`Generate` decodes the top level into `map[string]json.RawMessage` so every other key keeps its value. The `builder` key and the `gc` key inside it are matched with `strings.EqualFold`, because `dockerd` decodes them case-insensitively. `minFreeSpace` is `th.Space.Emergency / 2` and `maxUsedSpace` is `totalBytes`, both as decimal strings of bytes.
+`Generate` decodes the top level into `map[string]json.RawMessage` so every other key keeps its value. The `builder` key and the `gc` key inside it are matched with `strings.EqualFold`, because `dockerd` decodes them case-insensitively. `minFreeSpace` is `th.Space.Emergency / 2 + reservedBytes` and `maxUsedSpace` is `totalBytes`, both as decimal strings of bytes. The reserve is added because BuildKit counts the root reserve as free space, while the thresholds are on the `df` basis.
 
 - [ ] **Step 4: Run to see them pass**
 
@@ -1349,7 +1355,8 @@ Defaults: `--data-root` from `DOCKERD_DATA_ROOT`, else `/var/lib/docker`; `--sta
 func TestDaemonConfigCommand(t *testing.T) {
 	// input `{"hosts":["unix:///var/run/docker.sock"]}` in a temp file, --data-root t.TempDir()
 	// run(["daemon-config", ...]) == 0; the output file decodes with builder.gc.policy[0].all == true and
-	//   maxUsedSpace == strconv of disk.Read(dataRoot).TotalBytes
+	//   maxUsedSpace == strconv of s.TotalBytes and minFreeSpace == strconv of (resolved Space.Emergency/2 + s.ReservedBytes),
+	//   where s = disk.Read(dataRoot)
 	// input with builder.gc → 0; output bytes equal input bytes; stdout mentions the customer's GC rules
 	// env CLEANER_ENABLED=false → 0; the output file does not exist
 	// env DISABLE_CLEANER_AGENT=1 → 0; the output file does not exist
@@ -1368,7 +1375,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Rewrite `cmd/main.go`**
 
-`daemon-config`: load config; if disabled, log and return 0; `disk.Read(dataRoot)`; `Resolve`; `daemonconfig.Generate`; write the output with mode 0644; log whether the backstop was added or the customer's rules are in effect.
+`daemon-config`: load config; if disabled, log and return 0; `s := disk.Read(dataRoot)`; `Resolve`; `daemonconfig.Generate(input, thresholds, s.TotalBytes, s.ReservedBytes)`; write the output with mode 0644; log whether the backstop was added or the customer's rules are in effect.
 
 `run`, in order:
 
@@ -1438,7 +1445,7 @@ func (p *Pod) Evictions() []Eviction // parsed from "msg=evicted" and `msg="woul
 func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 	// default pod (cleaner on):
 	//   p.Exec("cat", "/run/dind-cleaner/daemon.json") decodes with builder.gc.policy[0] ==
-	//     {"all": true, "minFreeSpace": "<total/20>", "maxUsedSpace": "<total>"}  (total from p.Disk(), within 1 byte)
+	//     {"all": true, "minFreeSpace": "<total/20 + p.Reserved()>", "maxUsedSpace": "<total>"}  (total from p.Disk(), within 1 byte)
 	//   p.Exec("ps", "-o", "args") shows dockerd with "--config-file /run/dind-cleaner/daemon.json"
 	//   p.Exec("cat", "/etc/docker/daemon.json") == DefaultDaemonJSON  (the mounted file is not touched)
 	//   the log has `msg="cleaner started"` after "dockerd has been started"

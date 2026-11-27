@@ -174,9 +174,11 @@ There are no built-in pins. The engine's own images are used in every build and 
 `dockerd` accepts builder GC settings only in its config file, and only as absolute sizes. The chart mounts `daemon.json` read-only. So `dind-cleaner daemon-config` reads the mounted file and writes an effective copy elsewhere:
 
 - If the input already has a `builder.gc` section, it is copied unchanged and a log line says the customer's GC rules are in effect.
-- Otherwise it adds GC with a single rule: `all`, `minFreeSpace` set to half of `emergencyFree` (5% with defaults), and `maxUsedSpace` set to the filesystem size, both computed in bytes.
+- Otherwise it adds GC with a single rule: `all`, `minFreeSpace` set to half of `emergencyFree` (5% with defaults) plus the filesystem's root reserve, and `maxUsedSpace` set to the filesystem size, both computed in bytes.
 
-With that rule BuildKit removes only as much build cache as needed, and only if free space falls below half the emergency level, which should happen only if the cleaner is dead or cannot keep up.
+The root reserve is added because BuildKit counts it as free space (ext4 keeps 5% for root by default), while the cleaner measures free space as `df` does. The reserve is read at startup as the difference between the filesystem's free and available blocks; it is zero on filesystems that keep none.
+
+With that rule BuildKit removes only as much build cache as needed, and only if free space, on the cleaner's basis, falls below half the emergency level, which should happen only if the cleaner is dead or cannot keep up.
 
 `maxUsedSpace` is there only to keep the rule inert above that level. BuildKit's source shows that with `minFreeSpace` alone, every GC run still removes one record, and removes every unused record when no unshared ones exist. This comes from reading the source, so an integration test must confirm it.
 
@@ -284,7 +286,8 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - An image's `Created` is its build date, taken from the image config. The classic image store records no pull date; `Metadata.LastTagTime` is set only by tagging.
 - On the classic image store an image gains a registry digest (`RepoDigests`) when it is pulled or pushed, and has none when only built or loaded. This may not hold on the containerd image store, where tier 2 would need another way to tell unpushed images apart.
 - Builder GC is on by default, with defaults of 10% reserved, 80% maximum and 20% minimum free; its config takes absolute sizes only.
-- BuildKit's collector runs about a minute after daemon start and after each build, not on disk pressure.
+- BuildKit's collector runs after a build, at most once a minute (observed 28 seconds after a build on Docker 29.9.3), not on disk pressure.
+- BuildKit compares `minFreeSpace` with free space that includes the root reserve (`statfs` free blocks), not with the available space `df` shows.
 - The build-cache prune API accepts an `until` filter that keeps records used after the cutoff, and skips shared and internal records unless `all` is set. Records with no last-used time are pruned whatever the cutoff; BuildKit stamps last use when a record is released, so these should be rare.
 - Disk usage for build cache returns, per record: ID, size, creation time, last-used time, in-use and shared flags.
 - `docker system prune --volumes` and volume prune remove only anonymous volumes unless `all` is passed, so named volumes must be removed explicitly.
@@ -316,3 +319,7 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - The old cleaner's `events/` directory is deleted and not used to seed the usage log.
 - Things with no usage record are dated when the cleaner first sees them; Docker's creation time is only a tie-break.
 - Settled after the builder review: how a restarted cleaner dates unknown items, waking from idle when the emergency level is crossed, the glob rules for pins, and keeping the shutdown removal of "Exporting volume data" images.
+
+## Changes after approval
+
+- 2026-11-28: the backstop's `minFreeSpace` adds the filesystem's root reserve. The fact tests on Docker 29.9.3 showed BuildKit counts the reserve as free, so the rule as first written would act only at about 0% free as `df` shows it. Decided by the user. The other facts tested (event stream, registry digests, prune `until`, bounded prune) held.
