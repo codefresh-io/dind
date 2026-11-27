@@ -240,11 +240,18 @@ func Expired(in Input, now time.Time, maxAge time.Duration) []Candidate {
 		if it.cand.Kind != BuildCache {
 			out = append(out, it.cand)
 		} else if !cache {
-			out = append(out, Candidate{Kind: BuildCache, LastUsed: it.cand.LastUsed, Until: cutoff})
+			out = append(out, Candidate{Kind: BuildCache, LastUsed: it.cand.LastUsed, Until: minTime(cutoff, in.PodStart)})
 			cache = true
 		}
 	}
 	return out
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 func PruneBound(records []inventory.CacheRecord, shortBytes int64) int64 {

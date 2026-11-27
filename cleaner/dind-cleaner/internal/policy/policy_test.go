@@ -389,10 +389,12 @@ func TestExpired(t *testing.T) {
 	maxAge := 72 * time.Hour
 	hoursAgo := func(h int) time.Time { return T0.Add(-time.Duration(h) * time.Hour) }
 	cases := []struct {
-		name string
-		in   Input
-		now  time.Time
-		want []string
+		name      string
+		in        Input
+		now       time.Time
+		want      []string
+		cacheFrom time.Time
+		until     time.Time
 	}{
 		{
 			name: "old items",
@@ -433,6 +435,14 @@ func TestExpired(t *testing.T) {
 			now:  T0.Add(100 * time.Hour),
 			want: []string{},
 		},
+		{
+			name:      "long-lived pod prunes no later than the pod start",
+			in:        build(rec("old", hoursAgo(100)), rec("r", at(1))),
+			now:       T0.Add(100 * time.Hour),
+			want:      []string{"build-cache<T0>"},
+			cacheFrom: hoursAgo(100),
+			until:     T0,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -448,11 +458,18 @@ func TestExpired(t *testing.T) {
 				if c.Kind != BuildCache {
 					continue
 				}
-				if !c.Until.Equal(now.Add(-maxAge)) || c.All {
-					t.Errorf("build-cache candidate = %+v, want Until %v and All false", c, now.Add(-maxAge))
+				until, from := tc.until, tc.cacheFrom
+				if until.IsZero() {
+					until = now.Add(-maxAge)
 				}
-				if !c.LastUsed.Equal(hoursAgo(100)) {
-					t.Errorf("build-cache LastUsed = %v, want oldest record %v", c.LastUsed, hoursAgo(100))
+				if from.IsZero() {
+					from = hoursAgo(100)
+				}
+				if !c.Until.Equal(until) || c.All {
+					t.Errorf("build-cache candidate = %+v, want Until %v and All false", c, until)
+				}
+				if !c.LastUsed.Equal(from) {
+					t.Errorf("build-cache LastUsed = %v, want oldest record %v", c.LastUsed, from)
 				}
 			}
 		})
