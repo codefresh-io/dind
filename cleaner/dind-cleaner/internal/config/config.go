@@ -96,15 +96,11 @@ func (l *loader) maxUnusedAge() time.Duration {
 }
 
 func (l *loader) dryRun() bool {
-	value := l.getenv("CLEANER_DRY_RUN")
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes":
-		return true
+	switch strings.ToLower(strings.TrimSpace(l.getenv("CLEANER_DRY_RUN"))) {
 	case "", "0", "false":
-	default:
-		l.notef("CLEANER_DRY_RUN=%q is not recognized; dry run is off", value)
+		return false
 	}
-	return false
+	return true
 }
 
 func (l *loader) enabled() bool {

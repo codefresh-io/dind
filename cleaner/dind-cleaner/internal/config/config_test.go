@@ -195,10 +195,18 @@ func TestLoadOldThresholdIgnoredNote(t *testing.T) {
 }
 
 func TestLoadDryRun(t *testing.T) {
-	for value, want := range map[string]bool{"": false, "false": false, "0": false, "1": true, "true": true, "yes": true} {
+	values := map[string]bool{
+		"": false, "false": false, "0": false, "FALSE": false, " ": false,
+		"1": true, "true": true, "yes": true, "on": true, "maybe": true,
+	}
+	for value, want := range values {
 		t.Run("value="+value, func(t *testing.T) {
-			if got := Load(env(map[string]string{"CLEANER_DRY_RUN": value})).DryRun; got != want {
-				t.Errorf("DryRun = %v, want %v", got, want)
+			c := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
+			if c.DryRun != want {
+				t.Errorf("DryRun = %v, want %v", c.DryRun, want)
+			}
+			if len(c.Notes) != 0 {
+				t.Errorf("Notes = %q", c.Notes)
 			}
 		})
 	}
