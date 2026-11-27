@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
@@ -127,13 +128,75 @@ func TestDaemonConfigCommand(t *testing.T) {
 func TestRunDisabledExitsZero(t *testing.T) {
 	dataRoot := t.TempDir()
 	env := envOf(map[string]string{"CLEANER_ENABLED": "false"})
-	var stdout bytes.Buffer
-	args := []string{"run", "--data-root", dataRoot, "--stat-dir", filepath.Join(dataRoot, "dind-volume"), "--pod-start", "1700000000"}
-	if code := run(args, env, &stdout); code != 0 {
-		t.Fatalf("run = %d, want 0\n%s", code, stdout.String())
+	for _, podStart := range [][]string{{"--pod-start", "1700000000"}, nil, {"--pod-start", "soon"}} {
+		var stdout bytes.Buffer
+		args := append([]string{"run", "--data-root", dataRoot, "--stat-dir", filepath.Join(dataRoot, "dind-volume")}, podStart...)
+		if code := run(args, env, &stdout); code != 0 {
+			t.Fatalf("run %q = %d, want 0\n%s", args, code, stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "cleaner is disabled") {
+			t.Errorf("run %q: stdout does not say the cleaner is disabled:\n%s", args, stdout.String())
+		}
 	}
-	if !strings.Contains(stdout.String(), "cleaner is disabled") {
-		t.Errorf("stdout does not say the cleaner is disabled:\n%s", stdout.String())
+}
+
+func TestRunNeedsPodStart(t *testing.T) {
+	missingRoot := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name, want string
+		flag       []string
+	}{
+		{"missing", "--pod-start is required", nil},
+		{"empty", "--pod-start is required", []string{"--pod-start", ""}},
+		{"not a number", `--pod-start "soon" is not a positive whole number`, []string{"--pod-start", "soon"}},
+		{"zero", `--pod-start "0" is not a positive whole number`, []string{"--pod-start", "0"}},
+		{"negative", `--pod-start "-5" is not a positive whole number`, []string{"--pod-start=-5"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			args := append([]string{"run", "--data-root", missingRoot}, tc.flag...)
+			if code := run(args, envOf(nil), &stdout); code != 2 {
+				t.Errorf("run %q = %d, want 2\n%s", args, code, stdout.String())
+			}
+			out := stdout.String()
+			if !strings.Contains(out, tc.want) || !strings.Contains(out, "Usage: dind-cleaner") {
+				t.Errorf("run %q printed no %q and usage:\n%s", args, tc.want, out)
+			}
+			if strings.Contains(out, "cannot read the data root") {
+				t.Errorf("run %q went on after the usage error:\n%s", args, out)
+			}
+		})
+	}
+}
+
+func TestParsePodStart(t *testing.T) {
+	got, err := parsePodStart("1700000000")
+	if err != nil || !got.Equal(time.Unix(1700000000, 0)) {
+		t.Errorf("parsePodStart(1700000000) = %v, %v, want %v", got, err, time.Unix(1700000000, 0))
+	}
+	for _, value := range []string{"", "0", "-1", "1.5", "17e8", " 1700000000"} {
+		if _, err := parsePodStart(value); err == nil {
+			t.Errorf("parsePodStart(%q) returned no error", value)
+		}
+	}
+}
+
+func TestFlagErrors(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"run", "--no-such-flag"},
+		{"run", "--pod-start", "1700000000", "extra"},
+		{"daemon-config", "--input", filepath.Join(dir, "in.json")},
+		{"daemon-config", "--output", filepath.Join(dir, "out.json"), "extra"},
+		{"daemon-config", "--no-such-flag"},
+	} {
+		var stdout bytes.Buffer
+		if code := run(args, envOf(nil), &stdout); code != 2 {
+			t.Errorf("run %q = %d, want 2\n%s", args, code, stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "Usage: dind-cleaner") {
+			t.Errorf("run %q printed no usage:\n%s", args, stdout.String())
+		}
 	}
 }
 

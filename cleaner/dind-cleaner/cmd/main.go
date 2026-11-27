@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ Commands:
   daemon-config --input <file> --output <file> --data-root <dir>
       Write the effective dockerd config, with the BuildKit GC backstop.
   run --data-root <dir> --stat-dir <dir> --pod-start <unix seconds>
-      Run the cleaner until SIGTERM or SIGINT.
+      Run the cleaner until SIGTERM or SIGINT. --pod-start is required.
 `
 
 func main() {
@@ -145,7 +146,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	fs := newFlags("run", stdout)
 	dataRoot := dataRootFlag(fs, getenv)
 	statDir := fs.String("stat-dir", getenv("DIND_VOLUME_STAT_DIR"), "stat directory (default <data-root>/dind-volume)")
-	podStartArg := fs.String("pod-start", "", "pod start time in unix seconds (default now)")
+	podStartArg := fs.String("pod-start", "", "pod start time in unix seconds (required)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -163,7 +164,11 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		logger.Info("cleaner is disabled")
 		return 0
 	}
-	podStart := parsePodStart(*podStartArg, logger)
+	podStart, err := parsePodStart(*podStartArg)
+	if err != nil {
+		fmt.Fprintf(stdout, "%v\n\n%s", err, usageText)
+		return 2
+	}
 
 	readDisk := func() (disk.Stat, error) { return disk.Read(*dataRoot) }
 	s, err := readDisk()
@@ -281,11 +286,13 @@ func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usag
 	}
 }
 
-func parsePodStart(value string, logger *slog.Logger) time.Time {
-	if secs, err := strconv.ParseInt(value, 10, 64); err == nil && secs > 0 {
-		return time.Unix(secs, 0)
+func parsePodStart(value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, errors.New("--pod-start is required: the pod start time in unix seconds")
 	}
-	now := time.Now()
-	logger.Info("--pod-start is not a positive integer; using now", "value", value, "pod_start", now.Unix())
-	return now
+	secs, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || secs <= 0 {
+		return time.Time{}, fmt.Errorf("--pod-start %q is not a positive whole number of unix seconds", value)
+	}
+	return time.Unix(secs, 0), nil
 }
