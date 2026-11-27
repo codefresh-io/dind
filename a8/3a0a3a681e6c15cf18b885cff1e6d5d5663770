@@ -1,0 +1,95 @@
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_2568277bda9a1e::t_bb27daeae5841f 94
+  s_2568277bda9a1e::t_44873c01e842e1 309
+  s_2568277bda9a1e::t_42ab9ee0d3819a 311
+  s_2568277bda9a1e::t_2797132b293745 285
+  s_2568277bda9a1e::t_042d991ced8d05 284
+  s_2568277bda9a1e::t_0f01ed4fb334fd 317
+  s_2568277bda9a1e::t_b561a72ffc3ebe 203
+  s_2568277bda9a1e::t_2a1e2a73b7b28c 99,101-103
+  s_2568277bda9a1e::t_2f682f31a0d3f0 156
+  s_2568277bda9a1e::t_85eeab94453581 164-165
+  s_2568277bda9a1e::t_2fa32470f807a4 199-201
+  s_2568277bda9a1e::t_43db58ab4f0704 263
+  s_2568277bda9a1e::t_8e20bbdf3415e7 295
+  s_2568277bda9a1e::t_480e935d34d8c2 80
+  s_2568277bda9a1e::t_21c4e2be7c8188 221
+  s_2568277bda9a1e::t_026338d34a8e29 3
+  s_2568277bda9a1e::t_53a5af1d352570 111
+  s_2568277bda9a1e::t_7a4489e363bf9c 213-218
+  s_2568277bda9a1e::t_e9292da7a867a6 280
+  s_2568277bda9a1e::t_921773090808e4 121
+  s_2568277bda9a1e::t_91a7ff6507071e 82
+  s_2568277bda9a1e::t_c34a342f96d14f 272-273
+  s_2568277bda9a1e::t_3736304cadeae7 75
+  s_2568277bda9a1e::t_928dd63d7b76e6 242
+  s_2568277bda9a1e::t_e839f264c3ffbf 39
+  s_2568277bda9a1e::t_4d4d4e8cd7407d 137,139,141-145
+  s_2568277bda9a1e::t_7480c937723e69 236
+  s_2568277bda9a1e::t_9155d2124269d5 271
+  s_2568277bda9a1e::t_dcf66aae786484 170,229
+  s_2568277bda9a1e::t_3236f3412d8623 1-2,4-38,40-74,76-79,81,83-93,95-98,100,104-110,112-120,122-136,138,140,146-148,150-155,157-163,166-169,171-176,178-179,182-198,202,204-212,219-220,237-241,243-262,264-270,277-279,281-283,286-294,296-302,304-308,312-316
+  s_2568277bda9a1e::t_2add9bc954867c 318
+  s_2568277bda9a1e::t_6fe1eeadc04d8e 227-228,230-234
+  s_2568277bda9a1e::t_fc6d0bafdf5ee2 274-276
+  s_2568277bda9a1e::t_bc7aebe4f6d9fe 310
+  s_2568277bda9a1e::t_76f3c2018b7a41 303
+  s_2568277bda9a1e::t_e2ba1881cb30a8 222-226,235
+  s_2568277bda9a1e::t_4a29adac4b9082 177,180-181
+  s_2568277bda9a1e::t_59ca7f1dfdcf57 149
+docs/superpowers/plans/2026-11-27-dind-cleaner-redesign-stage-1.md
+  s_421938196709ee::t_3e12e1662e23c8 1286
+  s_421938196709ee::t_ee0572953b4f8c 1134-1136,1138-1142
+  s_421938196709ee::t_0a29751385bc01 1-15,17-21,23-407,409-438,440-725,727-1127,1129-1133,1143-1177,1180-1200,1202,1204-1285,1287-1478,1481-1565,1567-1603,1605-1621,1623-1624,1627-1643,1649-1654,1656-1715
+  s_421938196709ee::t_0f2bca77df2e86 439
+  s_421938196709ee::t_116dc859a36667 1479-1480
+  s_421938196709ee::t_e79c2834b6e49c 1644-1648,1655
+  s_421938196709ee::t_ea41cc6a99d4a4 1604
+  s_421938196709ee::t_ad8124b00f2f7e 1128
+  s_421938196709ee::t_92fa024174152f 726
+  s_421938196709ee::t_6a0c7708f56afd 1622,1625-1626
+  s_421938196709ee::t_232598c4b75700 16
+  s_421938196709ee::t_980063aa6e6c63 1201,1203
+  s_421938196709ee::t_2079bf754129e0 1566
+  s_421938196709ee::t_23d423dd192e0b 1137
+  s_421938196709ee::t_59b5a392e4bd94 408
+  s_421938196709ee::t_f213fc4ed9644f 1178-1179
+  s_421938196709ee::t_73541d70b40460 22
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-comparison.md
+  s_2568277bda9a1e::t_bf3a1e3a4ab4c5 74
+  s_2568277bda9a1e::t_f580dc3f66cefb 76
+  s_2568277bda9a1e::t_9ead48bffc3a13 88
+  s_2568277bda9a1e::t_d124d330b544bb 46
+  s_2568277bda9a1e::t_f8335cd9bc560c 1-32,34-45,47-71,73,75,77-87,89-104
+  s_2568277bda9a1e::t_47dbce19541e5e 33
+  s_2568277bda9a1e::t_9457857d0eb362 72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a83a0a3a681e6c15cf18b885cff1e6d5d5663770",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_2568277bda9a1e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7351592d-4841-48db-855b-a83b6c08835d",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    },
+    "s_421938196709ee": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c8c3017d-d176-49f0-af4e-618daae882e0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
