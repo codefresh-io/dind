@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -366,6 +367,38 @@ func TestNoOpPruneDoesNotBlockOtherBuildCache(t *testing.T) {
 	wantRemovals(t, f,
 		fmt.Sprintf("prune until=%s all=false max=140", stamp(T0)),
 		fmt.Sprintf("prune until=%s all=true max=240", stamp(at(1))))
+}
+
+func TestPassTerminatesWithAdvancingClock(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	clk.step = time.Second
+	f.disk.stat.FreeBytes = 90
+	f.pruneNoop = true
+	f.snap.BuildCache = []inventory.CacheRecord{
+		{ID: "r", Type: "regular", Size: 300, Created: at(0.5), LastUsed: at(0.5), Shared: true},
+	}
+	// stops a pass that would otherwise never end, so a regression fails instead of hanging
+	attempts := 0
+	f.onRemove = func() {
+		if attempts++; attempts > 10 {
+			m.Stop()
+		}
+	}
+
+	tick(m, clk, 0)
+
+	prunes := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "prune ") && strings.Contains(c, " all=true ") {
+			prunes++
+		}
+	}
+	if prunes != 1 {
+		t.Errorf("calls = %q, want exactly one prune with all=true", f.calls)
+	}
+	if len(rec.nothingLeft) != 1 {
+		t.Errorf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
+	}
 }
 
 func TestLeavingIdleReportsAgain(t *testing.T) {

@@ -184,9 +184,16 @@ func (r *recorder) Evicted(e report.Eviction)        { r.evicted = append(r.evic
 func (r *recorder) NothingLeft(n report.NothingLeft) { r.nothingLeft = append(r.nothingLeft, n) }
 func (r *recorder) Finished(s report.EndSummary)     { r.finished = append(r.finished, s) }
 
-type clock struct{ t time.Time }
+type clock struct {
+	t    time.Time
+	step time.Duration // opt-in: added to t after every reading
+}
 
-func (c *clock) now() time.Time { return c.t }
+func (c *clock) now() time.Time {
+	t := c.t
+	c.t = c.t.Add(c.step)
+	return t
+}
 
 func newManager(t *testing.T, mutate func(*Options)) (*Manager, *fakeDocker, *recorder, *clock) {
 	t.Helper()

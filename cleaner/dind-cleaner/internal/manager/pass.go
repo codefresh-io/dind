@@ -37,6 +37,9 @@ type passResult struct {
 func (m *Manager) pass(ctx context.Context) passResult {
 	skipped := map[string]bool{}
 	tier2 := false
+	// Tier 2's build-cache batch prunes up to this time and its key includes
+	// it, so one reading for the whole pass keeps a skipped batch skipped.
+	start := m.d.Now()
 	var res passResult
 	for {
 		if m.stopped.Load() || ctx.Err() != nil {
@@ -61,8 +64,7 @@ func (m *Manager) pass(ctx context.Context) passResult {
 			res.outcome = failed
 			return res
 		}
-		now := m.d.Now()
-		m.d.Usage.Reconcile(snap, now)
+		m.d.Usage.Reconcile(snap, m.d.Now())
 		in := m.input(snap)
 		res.input = in
 
@@ -76,7 +78,7 @@ func (m *Manager) pass(ctx context.Context) passResult {
 				}
 				tier2 = true
 			}
-			steps := policy.Tier2(in, now)
+			steps := policy.Tier2(in, start)
 			if c, ok = first(slices.Concat(steps[:]...), skipped); !ok {
 				res.outcome = exhausted
 				return res
