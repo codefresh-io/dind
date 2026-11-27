@@ -106,15 +106,16 @@ sigterm_trap(){
    if cleaner_supervisor_running; then
      echo "Stopping dind-cleaner, waiting up to ${CLEANER_SHUTDOWN_TIMEOUT_SECONDS}s for its shutdown routine"
      kill -TERM "${CLEANER_SUPERVISOR_PID}" 2>/dev/null
-     CNT=0
+     # SECONDS counts whole seconds, so the wait ends up to one second
+     # before the bound; the cleaner's own deadline still comes first.
+     local stop_started=${SECONDS}
      while cleaner_supervisor_running; do
-       if (( CNT >= (CLEANER_SHUTDOWN_TIMEOUT_SECONDS + 2) * 10 )); then
+       if (( SECONDS - stop_started >= CLEANER_SHUTDOWN_TIMEOUT_SECONDS + 2 )); then
          echo "dind-cleaner did not stop in time, killing it"
          pkill -9 -x dind-cleaner
          kill -9 "${CLEANER_SUPERVISOR_PID}" 2>/dev/null
          break
        fi
-       (( CNT++ ))
        sleep 0.1
      done
    fi
