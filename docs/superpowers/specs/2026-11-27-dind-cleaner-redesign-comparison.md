@@ -73,7 +73,8 @@ Companion to `2026-11-27-dind-cleaner-redesign-design.md`.
 | Frequency | `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`. | Not needed. The old variables are ignored. |
 | Thresholds | `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, used at shutdown only. | `CLEANER_SPACE_MIN_FREE`, `CLEANER_SPACE_TARGET_FREE`, `CLEANER_SPACE_EMERGENCY_FREE`, plus `CLEANER_INODES_*` variants. The old thresholds are still honoured when the new ones are unset. |
 | Dry run | `CLEANER_DRY_RUN`. | Same variable. |
-| Timing | Hard-coded: 5-second poll, 1-second lock wait, 10-day event files. | Every interval and timeout is a variable (`CLEANER_*_INTERVAL_SECONDS`, `CLEANER_*_TIMEOUT_SECONDS`). || Pins | Edit a file and rebuild the image. | `CLEANER_KEEP_IMAGES`, `CLEANER_KEEP_VOLUMES`. |
+| Timing | Hard-coded: 5-second poll, 1-second lock wait, 10-day event files. | Every interval and timeout is a variable (`CLEANER_*_INTERVAL_SECONDS`, `CLEANER_*_TIMEOUT_SECONDS`). |
+| Pins | Edit a file and rebuild the image. | `CLEANER_KEEP_IMAGES`, `CLEANER_KEEP_VOLUMES`. |
 | BuildKit collector | Docker defaults, unless `builder.gc` is set in `daemon.json`. | A backstop rule is added, unless `builder.gc` is set in `daemon.json`. |
 
 ## Operations
