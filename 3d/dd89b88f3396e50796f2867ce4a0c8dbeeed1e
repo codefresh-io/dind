@@ -1,0 +1,51 @@
+cleaner/dind-cleaner/internal/tracker/tracker_test.go
+  s_34dae121d84554::t_01176f6dcd71cc 4,10,250,443-516,518-529,531-561,564-620
+  s_34dae121d84554::t_a182577b698ffc 219-225,231-232,241-248,252-257,302-317,321,355,365,377,394,413,428,442
+  s_34dae121d84554::t_fbb187091acf0a 233-234,249,530
+  s_34dae121d84554::t_f238bee5012e4c 251
+cleaner/dind-cleaner/cmd/serve_test.go
+  s_34dae121d84554::t_7b5d1add3a15f0 1-127
+cleaner/dind-cleaner/integration/binary_test.go
+  s_34dae121d84554::t_a2d2bc9f5a2bf7 8,14-19,21-33,35-48,50-67,69-78,80-81,89,91,95,103,111,121
+cleaner/dind-cleaner/internal/usage/usage_test.go
+  s_34dae121d84554::t_385db88b457589 116-121
+cleaner/dind-cleaner/internal/docker/docker_test.go
+  s_34dae121d84554::t_d93ec3a7d6e78c 8,67-140
+cleaner/dind-cleaner/internal/tracker/tracker.go
+  s_34dae121d84554::t_a182577b698ffc 107-110
+  s_34dae121d84554::t_586f5dd76c04d6 22-38,111-116,118-119,122-141,146-184,213
+cleaner/dind-cleaner/integration/adapter_test.go
+  s_34dae121d84554::t_d823b89f848635 214-237
+cleaner/dind-cleaner/integration/eviction_test.go
+  s_34dae121d84554::t_39310326ba7e61 6-7
+  s_34dae121d84554::t_10ee429a5b4b3f 361-418
+cleaner/dind-cleaner/internal/usage/usage.go
+  s_34dae121d84554::t_7edadd00c4c71c 35,39-44,78
+cleaner/dind-cleaner/internal/manager/startup.go
+  s_34dae121d84554::t_7edadd00c4c71c 32
+cleaner/dind-cleaner/cmd/main.go
+  s_34dae121d84554::t_ef35f7ee7e566f 29,206-208,224-237,241-268,272,276,279
+cleaner/dind-cleaner/internal/docker/docker.go
+  s_34dae121d84554::t_7b536e76858847 5-6,184-185,187,191-212,228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3ddd89b88f3396e50796f2867ce4a0c8dbeeed1e",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
