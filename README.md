@@ -1,1 +1,15 @@
 # Docker-in-Docker (dind) image for Codefresh
+
+## Cleaner
+
+The image runs `dind-cleaner`, a space manager for the Docker data root. It keeps free space above a level you set by removing the least recently used images, volumes and build cache, and only when space is needed. It also writes the `dockerd` config with a BuildKit garbage collection backstop, and cleans up when the pod stops.
+
+See [cleaner/README.md](cleaner/README.md) for how it works, the configuration variables and how to read its log.
+
+## Tests
+
+Run these from the repository root.
+
+- `make test` runs the unit tests.
+- `make facts` builds the image and runs the tests that confirm the Docker behaviour the cleaner relies on.
+- `make integration` builds the image and runs all integration tests. They need a Docker engine that allows privileged containers and take about ten minutes.

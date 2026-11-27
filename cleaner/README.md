@@ -1,44 +1,298 @@
-### Dind Cleaner
+# dind-cleaner
 
-Prunes unneeded containers, images, volumes 
+## What it does
 
-We intend to run dind cleaner on every SIGTERM
+`dind-cleaner` is a space manager for the Docker data root of a dind pod. It keeps free space on the data root's filesystem above a level you set. It does this only when space is needed: it removes the least recently used images, volumes and build cache, oldest first, from one shared queue. It uses only the Docker API and `statfs` on the data root. It never reads Docker's on-disk layout and never scans the disk.
 
-To determine what to delete we will use information stored in /var/lib/docker/dind-volume 
- - /var/lib/docker/dind-volume/last_cleaned_ts - contains timestamp of last clean (unix timestamp since 1970)
- - /var/lib/docker/dind-volume/last_cleaned_pod - contains pod name of last clean
- - /var/lib/docker/dind-volume/events/  - directory with files of docker events list from previous builds. 
-  
-##### Environent Variables:
-  CLEANER_DRY_RUN - do not actually delete - "echo docker rmi" instead of "docker rmi"
-  CLEAN_PERIOD_SECONDS
-  CLEAN_PERIOD_BUILDS - we will launch clean if last clean was more than CLEAN_PERIOD_SECONDS seconds ago 
-           or there was more than  CLEAN_PERIOD_BUILDS nuilds since last build
+Build cache, images and volumes are not cleaned on separate timers. A pipeline that uses its images often keeps them, and one that uses build cache often keeps that.
 
-  IMAGE_RETAIN_PERIOD - we will not delete images if they have events since `current_timestamp - IMAGE_RETAIN_PERIOD` (default 3d)
-  VOLUMES_RETAIN_PERIOD - we will not delete volumes if they have events since `current_timestamp - IMAGE_RETAIN_PERIOD` (default 3d)
-  
-####### defaults:
-  CLEAN_PERIOD_SECONDS=${CLEAN_PERIOD_SECONDS:-21600} # 6 hours
-  CLEAN_PERIOD_BUILDS=${CLEAN_PERIOD_BUILDS:-10}
-  IMAGE_RETAIN_PERIOD=${IMAGE_RETAIN_PERIOD:-259200}
-  VOLUMES_RETAIN_PERIOD=${VOLUMES_RETAIN_PERIOD:-259200}
-  
-##### Logic:
-- save current docker events by `docker events --until 0s -f ${EVENT_FORMAT} > /var/lib/docker/dind-volume/events/$(date +%s)`
-- checks last_cleaned_timestamp and exit if: 
-  `( current_timestamp - last_cleaned ) < ${CLEAN_PERIOD_SECONDS} and 
-   mount_count since last clean < ${CLEAN_PERIOD_BUILDS}
-  `
+## Life in the pod
 
-- Start Cleaning
-  * concatenate event files newer than greatest from IMAGE_RETAIN_PERIOD and VOLUMES_RETAIN_PERIOD
-  * clean all running and exiting containers by `docker rm -vf`
-  * clean all volumes which do not have events since VOLUMES_RETAIN_PERIOD  
-  * clean all images which do not have events since IMAGE_RETAIN_PERIOD
-  
-- write last_cleaned_timestamp to current filestamp
+`run.sh` calls the binary twice.
 
-// TODO
-After clean check sum of image sizes
+1. `dind-cleaner daemon-config` runs before `dockerd`. It reads `/etc/docker/daemon.json` and writes the effective config to `/run/dind-cleaner/daemon.json`. `dockerd` starts with `--config-file` pointing at that file. If generation fails, `run.sh` logs it and `dockerd` starts with the original file. Startup is never blocked. See [BuildKit backstop](#buildkit-backstop).
+2. `dind-cleaner run` starts in the background once `dockerd` answers. If it exits with a non-zero code while the pod is not terminating, `run.sh` starts it again after `CLEANER_RESTART_INTERVAL_SECONDS`. A restarted cleaner gets the same pod start time, so it keeps the same idea of "this build".
 
+When `CLEANER_ENABLED` is `false`, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
+
+When the pod receives SIGTERM, `run.sh` signals the cleaner and waits for its shutdown routine for up to `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` plus two seconds, then kills it. After that it stops the monitor and `dockerd`, which takes about two more seconds. In the worst case shutdown takes about `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` plus six seconds. The chart's grace period is 30 seconds, so keep the timeout at or below about 24.
+
+The shutdown routine:
+
+1. stops evicting after the current removal;
+2. writes the state file;
+3. removes all containers, forced, with their anonymous volumes;
+4. removes images labelled `io.codefresh.operationName=Exporting volume data` (unless pinned);
+5. prunes unused networks;
+6. logs the end summary.
+
+It stops when the timeout expires, whatever is left. It does not run an eviction pass. The loop has kept headroom all along, and the next pod's startup finishes anything that was interrupted.
+
+The startup routine:
+
+1. Load the usage log and reconcile it with what Docker has.
+2. Remove containers created before this pod started, with their anonymous volumes. They are leftovers of an unclean shutdown. These are logged with `tier=0 reason=leftover`.
+3. Delete the old cleaner's files in the stat directory (`events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod`, `cleaner_agent_actions_*`).
+4. Run the age sweep, if `CLEANER_MAX_UNUSED_AGE_HOURS` is set.
+5. Log the start summary.
+6. Enter the loop. If the volume is already below the minimum free level, the first pass runs at once. This does not delay `dockerd`.
+
+### Usage log
+
+Docker keeps no last-use time for images or volumes, so the cleaner records it. It follows the Docker event stream from the moment it starts and keeps a state file at `${DIND_VOLUME_STAT_DIR}/cleaner/state.json`. The file holds a schema version, the start time of the pod that last wrote it, and a last-used time per image ID and per volume name. The file is written atomically, at most once per `CLEANER_STATE_WRITE_INTERVAL_SECONDS`, and at shutdown. An unreadable file or an unknown version means the log starts empty, with a log line.
+
+| Docker event | Effect |
+|---|---|
+| container `create`, `start` | The container's image is used. |
+| image `pull`, `tag`, `load`, `import`, `push`, `save` | That image is used. |
+| volume `create`, `mount`, `unmount` | That volume is used. |
+| image `delete`, volume `destroy` | The entry is dropped. |
+
+Build cache needs no log. Docker reports last use for each build cache record.
+
+At startup and before each eviction pass the cleaner reconciles the log with Docker:
+
+- Entries for things that no longer exist are dropped.
+- Things found at startup with no entry are dated just before the pod start. They count as cache from before this build, and their age starts now. This is what happens on the first run after an upgrade.
+- Things that appear later in the same pod without an event are dated now.
+- After a restart inside the same pod, things with no entry are also dated now, because they may belong to the running build.
+
+Items with equal last-used times are ordered by Docker's creation time, oldest first. That is only a tie-break. It never feeds the age limit.
+
+## How eviction works
+
+### Levels
+
+Every `CLEANER_CHECK_INTERVAL_SECONDS` the cleaner reads free space and free inodes of the data root's filesystem with `statfs`, on the same basis as `df`. Nothing else runs unless a level is crossed.
+
+| Level | Default | Meaning |
+|---|---|---|
+| min free | 20% | Below this, an eviction pass starts. |
+| target free | 25% | A normal pass stops here. |
+| emergency free | 10% | Below this, with nothing older left, this build's idle cache may go. |
+
+The levels exist for bytes and for inodes. A pass starts when either is below its minimum and ends when both are at or above the target. Inode levels are skipped when the filesystem reports no inode total. If the levels are not in the order `emergency < min < target`, all three fall back to the defaults, with a log line.
+
+### Tier 1: normal
+
+Tier 1 candidates are cache from before this build that nothing is using:
+
+- images with no container (in any state), not pinned;
+- volumes with no container, not pinned;
+- build cache records that are not in use and not shared with an image.
+
+They form one queue, ordered by last use, oldest first, regardless of kind. Unreferenced anonymous volumes from earlier builds go to the front.
+
+### Tier 2: emergency
+
+Tier 2 opens only when free space is below the emergency level and tier 1 has no candidates left. Its target is the emergency level plus the normal margin (target minus min; 15% with the defaults). Steps run in this order, least harmful first:
+
+1. This build's idle cache that can be recreated, oldest first: images with no container that carry a registry digest (pulled, or already pushed); build cache that is not in use, now including records shared with images and internal records; unreferenced anonymous volumes.
+2. Exited containers, oldest first, with their anonymous volumes. Containers in the `created` state are never touched.
+3. This build's images with no container and no registry digest. They were built or loaded locally and not pushed, so a later step may need them and they cannot be pulled again.
+
+An exited container holds its image. After each container removal the pass re-reads the candidates and goes back to step 1, so the image the container held is freed too if space is still short.
+
+### What is never evicted
+
+- anything in use;
+- a named volume this build created or mounted;
+- pinned items (see [Pins](#pins)).
+
+### What "this build" means
+
+Anything last used at or after the pod start time.
+
+### The idle rule
+
+When space is still below the level and nothing is left to evict, the cleaner logs once that nothing more can be evicted and then idles. It looks again when:
+
+- a container dies or is removed (which may free an image or volume);
+- free space drops below the emergency level, which may unlock tier 2;
+- `CLEANER_IDLE_RECHECK_INTERVAL_SECONDS` have passed.
+
+It never loops on an empty queue.
+
+### Mechanics
+
+- One removal at a time. Free space is re-read after each, and the pass stops as soon as the target is met.
+- Images are removed by ID, so untagged parent layers go with them. Images with several tags are removed with force. This is safe because candidates have no containers.
+- When the oldest item in the queue is build cache, the cleaner prunes build cache older than the next image or volume in the queue. Tier 1 leaves shared and internal records. Tier 2 includes them.
+- A failed removal (conflict, in use, has children) skips that item for the rest of the pass. Every Docker call is limited by `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failure ends a pass.
+- The space freed per item is the change in free space around the call. It is approximate.
+
+### Age limit
+
+`CLEANER_MAX_UNUSED_AGE_HOURS` is off by default. When set, a sweep at startup and then every `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` removes tier 1 candidates that have been unused for longer than the limit, whatever the free space. Sweep removals are logged with `reason=age-limit`.
+
+## Configuration
+
+All variables are optional. Set them through the chart's `runtime.dind.env`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
+| `CLEANER_DRY_RUN` | `false` | Log intended removals only. |
+| `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size, for example `5GB`. |
+| `CLEANER_SPACE_TARGET_FREE` | `25%` | Percentage or size. |
+| `CLEANER_SPACE_EMERGENCY_FREE` | `10%` | Percentage or size. |
+| `CLEANER_INODES_MIN_FREE` | `20%` | Percentage only. |
+| `CLEANER_INODES_TARGET_FREE` | `25%` | Percentage only. |
+| `CLEANER_INODES_EMERGENCY_FREE` | `10%` | Percentage only. |
+| `CLEANER_KEEP_IMAGES` | empty | Glob patterns, comma-separated. |
+| `CLEANER_KEEP_VOLUMES` | empty | Glob patterns, comma-separated. |
+| `CLEANER_MAX_UNUSED_AGE_HOURS` | off | Whole hours, for example `72`. Off when unset or `0`. |
+
+A size such as `5GB` means 5 × 2^30 bytes. A percentage must be greater than 0 and less than 100. A value that cannot be read, or levels that are not in the order `emergency < min < target`, fall back to the defaults with a log line.
+
+`CLEANER_DRY_RUN` is on for any non-empty value other than `false` or `0`.
+
+### Timing
+
+No interval or timeout is hard-coded. All of them are whole seconds and must be at least `1`. Any other value falls back to the default with a log line.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLEANER_CHECK_INTERVAL_SECONDS` | `1` | How often free space and free inodes are read. |
+| `CLEANER_IDLE_RECHECK_INTERVAL_SECONDS` | `30` | How often candidates are re-read while nothing is left to evict. |
+| `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` | `3600` | How often the age sweep runs. Used only when `CLEANER_MAX_UNUSED_AGE_HOURS` is set. |
+| `CLEANER_STATE_WRITE_INTERVAL_SECONDS` | `10` | The shortest gap between two writes of the state file. |
+| `CLEANER_EVENTS_RETRY_INTERVAL_SECONDS` | `1` | The wait before reconnecting a broken event stream. |
+| `CLEANER_RESTART_INTERVAL_SECONDS` | `10` | The wait before `run.sh` restarts a cleaner that exited. |
+| `CLEANER_DOCKER_TIMEOUT_SECONDS` | `60` | The limit for a single Docker API call. |
+| `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` | `20` | The budget for the shutdown routine. Keep it at or below about 24 with a 30-second grace period. |
+
+### Old variables
+
+| Variable | Handling |
+|---|---|
+| `DISK_USAGE_THRESHOLD` | Used when `CLEANER_SPACE_MIN_FREE` is unset: min free = 1 − value, target free = min free + 5 points, emergency free = min free / 2. The chart default `0.8` gives the new defaults. It must be strictly between 0 and 1. |
+| `INODES_USAGE_THRESHOLD` | The same, for inodes. |
+| `CLEANER_DRY_RUN` | Same name, kept. |
+| `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Turns the cleaner off, as before, unless `CLEANER_ENABLED` is set to `true`. |
+| `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT` otherwise | Ignored. |
+| `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD`, `VOLUMES_RETAIN_PERIOD` | Ignored. They are not mapped to the age limit, because the old 4-hour default would bring back the loss of cache that the cleaner avoids. |
+
+At startup one log line lists every old variable that is set and what was done with it.
+
+## Pins
+
+`CLEANER_KEEP_IMAGES` and `CLEANER_KEEP_VOLUMES` take comma-separated glob patterns. A pattern matches any of an image's tags or digests, or a volume's name.
+
+- `*` is the only wildcard. It matches any run of characters, including `/`.
+- Matching is case-sensitive and uses the reference exactly as Docker lists it. Write `alpine:3.20`, not `docker.io/library/alpine:3.20`.
+- A pinned item is never removed, including at shutdown.
+- A container that mounts a pinned volume is removed without its volumes.
+- There are no built-in pins.
+
+Examples:
+
+```
+CLEANER_KEEP_IMAGES=alpine:*,quay.io/codefresh/*
+CLEANER_KEEP_VOLUMES=shared-cache,go-mod-*
+```
+
+## BuildKit backstop
+
+`dockerd` accepts build cache garbage collection settings only in its config file, and only as absolute sizes. `daemon-config` reads the mounted `daemon.json` and writes an effective copy.
+
+If the input already has a `builder.gc` section, it is copied unchanged and a log line says the customer's GC rules are in effect. A customer's own `builder.gc` is never changed and wins.
+
+Otherwise `daemon-config` adds one rule:
+
+```json
+{"builder": {"gc": {"enabled": true, "policy": [{"all": true, "minFreeSpace": "<bytes>", "maxUsedSpace": "<bytes>"}]}}}
+```
+
+- `minFreeSpace` is half of the emergency free level plus the filesystem's root reserve, in bytes. BuildKit counts the reserve (ext4 keeps 5% for root by default) as free space, while the cleaner measures free space as `df` does. The reserve is the difference between the filesystem's free and available blocks. It is zero on filesystems that keep none.
+- `maxUsedSpace` is the filesystem size. It only keeps the rule inert above the `minFreeSpace` level.
+
+With this rule BuildKit removes build cache only if free space, as `df` shows it, falls below half the emergency level. That should happen only if the cleaner is not running or cannot keep up.
+
+## Reading the log
+
+The cleaner logs to stdout, one line per event. Each line also starts with `time=` and ends with `component=dind-cleaner`; the examples below leave them out. `last_used` is in UTC.
+
+Start summary, once at startup:
+
+```
+level=INFO msg="cleaner started" free_bytes=400 total_bytes=1000 free_inodes=20 total_inodes=50 images=3 volumes=2 build_cache_records=7 build_cache_bytes=123 state_found=true state_age_seconds=90
+```
+
+One line for each eviction:
+
+```
+level=INFO msg=evicted kind=image id=sha256:abc tags=a:1,b:2 last_used=2026-11-27T10:00:00Z tier=1 reason=below-min-free freed_bytes_approx=1048576 free_before_bytes=100 free_after_bytes=1048676
+```
+
+When nothing more can be evicted, once per idle period:
+
+```
+level=INFO msg="nothing left to evict" free_bytes=150 images_in_use=1 volumes_in_use=2 build_cache_in_use=3 containers=4 pinned=5 this_build=6
+```
+
+End summary, at shutdown:
+
+```
+level=INFO msg="cleaner finished" tier0_evictions=0 tier0_freed_bytes_approx=0 tier1_evictions=2 tier1_freed_bytes_approx=300 tier2_evictions=0 tier2_freed_bytes_approx=0 free_bytes=500
+```
+
+`kind` is `image`, `volume`, `build-cache` or `container`. `tags` appears for images that have them. `last_used` is the item's last use in the usage log.
+
+`tier` is the stage of eviction:
+
+| `tier` | Meaning |
+|---|---|
+| `0` | Leftover containers from an unclean shutdown, removed at startup. |
+| `1` | Normal eviction, and the age sweep. |
+| `2` | Emergency eviction. |
+
+`reason` is why the item went:
+
+| `reason` | Meaning |
+|---|---|
+| `below-min-free` | Free space or inodes were below the minimum (tier 1). |
+| `emergency` | Free space or inodes were below the emergency level (tier 2). |
+| `age-limit` | The item was unused for longer than `CLEANER_MAX_UNUSED_AGE_HOURS`. |
+| `leftover` | A container from before this pod started. |
+
+`freed_bytes_approx` is the change in free space around the removal, so it is approximate.
+
+With `CLEANER_DRY_RUN` on, the message is `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue.
+
+## What changed for operators
+
+- Volumes sit fuller. The old cleaner expired cache by age, which kept volumes well below their size. This one lets them fill to the minimum free level and hold there, so usage hovers around 75 to 80%. Dashboards and alerts on dind volume usage should expect that.
+- `local` storage fills node disks further, for the same reason, unless an age limit is set. See [`local` storage](#local-storage).
+- The old cleaner's metrics are gone until stage 2: `docker_volume_last_cleaned_ts`, `docker_volume_last_pruned_ts` and `docker_volume_cleaner_agent_actions_*`. Disk and inode usage metrics are unchanged.
+- The first run after an upgrade is less precise. There is no usage log yet, so ties are broken by image build date and volume creation date. This fades as builds run.
+- There is more code to own. The correctness of the usage log is ours, where the old scripts relied on Docker's prune commands.
+
+## `local` storage
+
+With `storage.backend: local` the data root is a directory on the node's disk, shared with other dind volumes. The levels apply to the node's disk. The cleaner can free only its own cache, so it may run out of candidates before the target is met. It then idles as described in [The idle rule](#the-idle-rule).
+
+Set `CLEANER_MAX_UNUSED_AGE_HOURS` on `local`. Without it each volume keeps cache until the whole node is short of space.
+
+## Development
+
+The Go module is in `cleaner/dind-cleaner`. Run these from the repository root.
+
+| Command | What it runs |
+|---|---|
+| `make test` | `go vet` and the unit tests with the race detector. |
+| `make facts` | Builds the image and runs the tests that confirm the Docker behaviour the design relies on. |
+| `make integration` | Builds the image and runs every integration test, including the fact tests. |
+
+Prerequisites for `make facts` and `make integration`:
+
+- a Docker engine that allows privileged containers;
+- `docker buildx` on the host CLI;
+- pull access to the base images in the `Dockerfile`;
+- Go.
+
+The tests build two local images, `dind-cleaner-it:local` and a helper, `dind-it-mkfs:local`. They create resources named `dind-it-*` and remove them afterwards. A full `make integration` run takes about ten minutes.
+
+Run a subset with `make integration ARGS='-run <regex>'`.
+
+The integration tests must pass before a release and after any Docker version change.
