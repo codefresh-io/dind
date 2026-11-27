@@ -1,0 +1,213 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/codefresh-io/dind-cleaner/internal/disk"
+	"github.com/codefresh-io/dind-cleaner/internal/docker"
+	"github.com/codefresh-io/dind-cleaner/internal/inventory"
+	"github.com/codefresh-io/dind-cleaner/internal/policy"
+	"github.com/codefresh-io/dind-cleaner/internal/report"
+)
+
+type outcome int
+
+const (
+	met outcome = iota
+	exhausted
+	failed
+	stopped
+)
+
+type passResult struct {
+	outcome  outcome
+	stat     disk.Stat
+	pressure policy.Pressure
+	input    policy.Input
+}
+
+// pass evicts one candidate at a time until the target is met. It takes a new
+// snapshot before every removal, so a container removal sends it back to the
+// start of tier 2 and anything the running build has just started using drops
+// out of the queue.
+func (m *Manager) pass(ctx context.Context) passResult {
+	skipped := map[string]bool{}
+	tier2 := false
+	var res passResult
+	for {
+		if m.stopped.Load() || ctx.Err() != nil {
+			res.outcome = stopped
+			return res
+		}
+		stat, err := m.d.Disk()
+		if err != nil {
+			m.d.Logger.Error("cannot read free space", "error", err)
+			res.outcome = failed
+			return res
+		}
+		p := policy.Assess(stat, m.o.Thresholds)
+		res.stat, res.pressure = stat, p
+		if !tier2 && p.MetTarget || tier2 && p.MetEmergencyTarget {
+			res.outcome = met
+			return res
+		}
+		snap, err := m.d.Docker.Snapshot(ctx)
+		if err != nil {
+			m.d.Logger.Error("cannot list Docker objects", "error", err)
+			res.outcome = failed
+			return res
+		}
+		now := m.d.Now()
+		m.d.Usage.Reconcile(snap, now)
+		in := m.input(snap)
+		res.input = in
+
+		c, ok := first(policy.Tier1(in), skipped)
+		tier := 1
+		if !ok {
+			if !tier2 {
+				if !p.BelowEmergency {
+					res.outcome = exhausted
+					return res
+				}
+				tier2 = true
+			}
+			steps := policy.Tier2(in, now)
+			if c, ok = first(slices.Concat(steps[:]...), skipped); !ok {
+				res.outcome = exhausted
+				return res
+			}
+			tier = 2
+		}
+		if err := m.evict(ctx, c, tier, snap, p, skipped); err != nil {
+			m.d.Logger.Error("cannot read free space", "error", err)
+			res.outcome = failed
+			return res
+		}
+	}
+}
+
+func (m *Manager) input(snap inventory.Snapshot) policy.Input {
+	return policy.Input{
+		Snapshot:    snap,
+		Usage:       m.d.Usage.View(),
+		PodStart:    m.o.PodStart,
+		KeepImages:  m.o.Config.KeepImages,
+		KeepVolumes: m.o.Config.KeepVolumes,
+	}
+}
+
+func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate, bool) {
+	for _, c := range cands {
+		if !skipped[c.Key()] {
+			return c, true
+		}
+	}
+	return policy.Candidate{}, false
+}
+
+// evict removes c and reports it. A failed removal only skips c for the rest
+// of the pass; the returned error means free space could not be read.
+func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
+	before, err := m.d.Disk()
+	if err != nil {
+		return err
+	}
+	e := report.Eviction{
+		Kind:       string(c.Kind),
+		ID:         evictionID(c),
+		Tags:       c.Tags,
+		LastUsed:   c.LastUsed,
+		Tier:       tier,
+		Reason:     report.BelowMinFree,
+		FreeBefore: before.FreeBytes,
+		FreeAfter:  before.FreeBytes,
+	}
+	if tier == 2 {
+		e.Reason = report.Emergency
+	}
+	if m.o.Config.DryRun {
+		e.DryRun = true
+		m.d.Reporter.Evicted(e)
+		skipped[c.Key()] = true
+		return nil
+	}
+	if err := m.remove(ctx, c, tier, snap, p); err != nil {
+		m.d.Logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
+		skipped[c.Key()] = true
+		return nil
+	}
+	if after, err := m.d.Disk(); err != nil {
+		m.d.Logger.Error("cannot read free space after eviction", "kind", e.Kind, "id", e.ID, "error", err)
+	} else {
+		e.FreeAfter = after.FreeBytes
+	}
+	e.FreedBytes = e.FreeAfter - e.FreeBefore
+	m.d.Reporter.Evicted(e)
+	t := m.totals[tier]
+	t.Count++
+	t.FreedBytes += e.FreedBytes
+	m.totals[tier] = t
+	switch c.Kind {
+	case policy.Image:
+		m.d.Usage.DropImage(c.ID)
+	case policy.Volume:
+		m.d.Usage.DropVolume(c.ID)
+	}
+	return nil
+}
+
+func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure) error {
+	switch c.Kind {
+	case policy.Image:
+		return m.d.Docker.RemoveImage(ctx, c.ID)
+	case policy.Volume:
+		return m.d.Docker.RemoveVolume(ctx, c.ID)
+	case policy.Container:
+		// Pinned volumes are never evicted, so a container mounting one keeps
+		// all its volumes; its unpinned anonymous ones become candidates later.
+		removeVolumes := !m.o.Config.KeepVolumes.Match(containerVolumes(snap, c.ID)...)
+		return m.d.Docker.RemoveContainer(ctx, c.ID, false, removeVolumes)
+	case policy.BuildCache:
+		if c.Until.IsZero() {
+			return errors.New("build-cache candidate has no until bound")
+		}
+		short := p.ShortBytes
+		if tier == 2 {
+			short = p.ShortBytesEmergency
+		}
+		deleted, err := m.d.Docker.PruneBuildCache(ctx, docker.PruneOptions{
+			Until:        c.Until,
+			All:          c.All,
+			MaxUsedBytes: policy.PruneBound(snap.BuildCache, short),
+		})
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			return errors.New("build-cache prune deleted nothing")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown candidate kind %q", c.Kind)
+}
+
+func containerVolumes(snap inventory.Snapshot, id string) []string {
+	for _, c := range snap.Containers {
+		if c.ID == id {
+			return c.Volumes
+		}
+	}
+	return nil
+}
+
+func evictionID(c policy.Candidate) string {
+	if c.Kind == policy.BuildCache {
+		return "until " + c.Until.UTC().Format(time.RFC3339Nano)
+	}
+	return c.ID
+}

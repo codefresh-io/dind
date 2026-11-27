@@ -1,0 +1,392 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/codefresh-io/dind-cleaner/internal/config"
+	"github.com/codefresh-io/dind-cleaner/internal/inventory"
+	"github.com/codefresh-io/dind-cleaner/internal/report"
+)
+
+func removals(f *fakeDocker) []string {
+	var out []string
+	for _, c := range f.calls {
+		if c != "snapshot" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func count(calls []string, call string) int {
+	n := 0
+	for _, c := range calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+func addImage(m *Manager, f *fakeDocker, id string, usedAt time.Time, freed int64, digests ...string) {
+	f.snap.Images = append(f.snap.Images, inventory.Image{ID: id, Digests: digests, Created: usedAt})
+	m.d.Usage.TouchImage(id, usedAt)
+	f.freed["image:"+id] = freed
+}
+
+// tick runs the Tick at the given second, counted from the first Tick at T0 + 1m.
+func tick(m *Manager, clk *clock, second int) {
+	clk.t = T0.Add(time.Minute + time.Duration(second)*time.Second)
+	m.Tick(context.Background())
+}
+
+func wantRemovals(t *testing.T, f *fakeDocker, want ...string) {
+	t.Helper()
+	if got := removals(f); !slices.Equal(got, want) {
+		t.Fatalf("removals = %q, want %q", got, want)
+	}
+}
+
+func TestPassEvictsOldestUntilTarget(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "A", at(-50), 60)
+	addImage(m, f, "B", at(-40), 60)
+	addImage(m, f, "C", at(-30), 60)
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f, "rm-image:A", "rm-image:B")
+	want := report.Eviction{
+		Kind: "image", ID: "A", LastUsed: at(-50), Tier: 1, Reason: report.BelowMinFree,
+		FreedBytes: 60, FreeBefore: 150, FreeAfter: 210,
+	}
+	if !reflect.DeepEqual(rec.evicted[0], want) {
+		t.Errorf("evicted[0] = %+v, want %+v", rec.evicted[0], want)
+	}
+	if len(rec.nothingLeft) != 0 {
+		t.Errorf("nothingLeft = %+v, want none", rec.nothingLeft)
+	}
+}
+
+func TestPassSkipsFailedRemoval(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "A", at(-50), 60)
+	addImage(m, f, "B", at(-40), 60)
+	addImage(m, f, "C", at(-30), 60)
+	f.fail["image:A"] = errors.New("conflict")
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f, "rm-image:A", "rm-image:B", "rm-image:C")
+	if len(rec.evicted) != 2 {
+		t.Errorf("evicted = %+v, want 2 evictions", rec.evicted)
+	}
+}
+
+func TestIdleAfterFailedRemovals(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "A", at(-50), 60)
+	addImage(m, f, "B", at(-40), 60)
+	f.fail["image:A"] = errors.New("conflict")
+	f.fail["image:B"] = errors.New("conflict")
+
+	for s := 0; s < 30; s++ {
+		tick(m, clk, s)
+	}
+
+	for _, call := range []string{"rm-image:A", "rm-image:B"} {
+		if n := count(f.calls, call); n != 1 {
+			t.Errorf("%s attempted %d times, want 1", call, n)
+		}
+	}
+	if len(rec.nothingLeft) != 1 {
+		t.Errorf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
+	}
+}
+
+func TestPassBoundsBuildCachePrune(t *testing.T) {
+	setup := func(t *testing.T) (*Manager, *fakeDocker, *recorder, *clock) {
+		m, f, rec, clk := newManager(t, nil)
+		f.disk.stat.FreeBytes = 150
+		f.snap.BuildCache = []inventory.CacheRecord{
+			{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},
+			{ID: "r2", Type: "regular", Size: 300, Created: at(-35), LastUsed: at(-35)},
+		}
+		f.freed["build-cache"] = 100
+		addImage(m, f, "B", at(-10), 100)
+		return m, f, rec, clk
+	}
+	prune := fmt.Sprintf("prune until=%s all=false max=500", stamp(at(-10)))
+
+	t.Run("prune", func(t *testing.T) {
+		m, f, rec, clk := setup(t)
+
+		tick(m, clk, 0)
+
+		if got := removals(f); len(got) == 0 || got[0] != prune {
+			t.Fatalf("removals = %q, want first %q", got, prune)
+		}
+		if got := rec.evicted[0]; got.Kind != "build-cache" || got.ID != "until "+stamp(at(-10)) {
+			t.Errorf("evicted[0] = %+v, want build-cache until %s", got, stamp(at(-10)))
+		}
+	})
+
+	t.Run("prune deletes nothing", func(t *testing.T) {
+		m, f, rec, clk := setup(t)
+		f.pruneNoop = true
+
+		tick(m, clk, 0)
+
+		wantRemovals(t, f, prune, "rm-image:B")
+		if len(rec.evicted) != 1 || rec.evicted[0].ID != "B" {
+			t.Errorf("evicted = %+v, want only B", rec.evicted)
+		}
+	})
+}
+
+func TestTier2UnlocksOnlyBelowEmergency(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	addImage(m, f, "P", at(0.5), 80, "registry.example/p@sha256:1")
+
+	f.disk.stat.FreeBytes = 150
+	tick(m, clk, 0)
+	wantRemovals(t, f)
+	if len(rec.nothingLeft) != 1 {
+		t.Fatalf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
+	}
+
+	f.disk.stat.FreeBytes = 90
+	tick(m, clk, 1)
+	wantRemovals(t, f, "rm-image:P")
+	got := rec.evicted[0]
+	if got.Tier != 2 || got.Reason != report.Emergency {
+		t.Errorf("evicted[0] tier %d reason %q, want tier 2 reason %q", got.Tier, got.Reason, report.Emergency)
+	}
+	if got.FreeAfter != 170 {
+		t.Errorf("evicted[0].FreeAfter = %d, want 170", got.FreeAfter)
+	}
+}
+
+func TestTier2ContainerThenHeldImage(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 90
+	f.snap.Containers = []inventory.Container{{ID: "E", ImageID: "H", State: "exited", Created: at(0.5)}}
+	f.freed["container:E"] = 10
+	addImage(m, f, "H", at(0.5), 60, "registry.example/h@sha256:1")
+	addImage(m, f, "L", at(0.5), 100)
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f, "rm-container:E force=false", "rm-image:H")
+	if !slices.ContainsFunc(f.snap.Images, func(img inventory.Image) bool { return img.ID == "L" }) {
+		t.Errorf("image L was removed")
+	}
+}
+
+func TestContainerWithPinnedVolumeKeepsVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keep config.Patterns
+		want string
+	}{
+		{"pinned", config.Patterns{"keep-*"}, "rm-container:E force=false keep-volumes"},
+		{"not pinned", nil, "rm-container:E force=false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, f, _, clk := newManager(t, func(o *Options) { o.Config.KeepVolumes = tc.keep })
+			f.disk.stat.FreeBytes = 90
+			f.snap.Volumes = []inventory.Volume{{Name: "keep-data", Created: at(0.5)}}
+			f.snap.Containers = []inventory.Container{
+				{ID: "E", ImageID: "sha256:e", State: "exited", Created: at(0.5), Volumes: []string{"keep-data"}},
+			}
+			f.freed["container:E"] = 80
+
+			tick(m, clk, 0)
+
+			wantRemovals(t, f, tc.want)
+		})
+	}
+}
+
+func TestDryRunRemovesNothing(t *testing.T) {
+	m, f, rec, clk := newManager(t, func(o *Options) { o.Config.DryRun = true })
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "A", at(-50), 60)
+	addImage(m, f, "B", at(-40), 60)
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f)
+	if len(rec.evicted) != 2 || rec.evicted[0].ID != "A" || rec.evicted[1].ID != "B" {
+		t.Fatalf("evicted = %+v, want A then B", rec.evicted)
+	}
+	for _, e := range rec.evicted {
+		if !e.DryRun || e.FreedBytes != 0 {
+			t.Errorf("eviction %+v, want DryRun with FreedBytes 0", e)
+		}
+	}
+	if len(rec.nothingLeft) != 1 {
+		t.Errorf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
+	}
+
+	for s := 1; s < 30; s++ {
+		tick(m, clk, s)
+	}
+	if len(rec.evicted) != 2 {
+		t.Errorf("evicted %d times after idle ticks, want 2", len(rec.evicted))
+	}
+}
+
+func TestStopEndsPassAfterCurrentRemoval(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 100
+	addImage(m, f, "A", at(-50), 10)
+	addImage(m, f, "B", at(-40), 10)
+	addImage(m, f, "C", at(-30), 10)
+	f.onRemove = m.Stop
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f, "rm-image:A")
+}
+
+// newIdle sets up 150 bytes free with nothing evictable: image U is held by a running container.
+func newIdle(t *testing.T) (*Manager, *fakeDocker, *recorder, *clock) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "U", at(0.5), 80)
+	f.snap.Containers = []inventory.Container{{ID: "R", ImageID: "U", State: "running", Created: at(0.5)}}
+	return m, f, rec, clk
+}
+
+func TestIdleDoesNotLoop(t *testing.T) {
+	m, f, rec, clk := newIdle(t)
+
+	var snapshotsAt []int
+	for s := 0; s < 100; s++ {
+		before := count(f.calls, "snapshot")
+		tick(m, clk, s)
+		for range count(f.calls, "snapshot") - before {
+			snapshotsAt = append(snapshotsAt, s)
+		}
+	}
+
+	if want := []int{0, 30, 60, 90}; !slices.Equal(snapshotsAt, want) {
+		t.Errorf("snapshots at seconds %v, want %v", snapshotsAt, want)
+	}
+	if len(rec.nothingLeft) != 1 {
+		t.Fatalf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
+	}
+	n := rec.nothingLeft[0]
+	if n.Disk.FreeBytes != 150 || n.ImagesInUse != 1 || n.Containers != 1 {
+		t.Errorf("nothingLeft[0] = %+v, want free 150, 1 image in use, 1 container", n)
+	}
+}
+
+func TestIdleWakesOnEvent(t *testing.T) {
+	m, f, _, clk := newIdle(t)
+	for s := 0; s <= 5; s++ {
+		tick(m, clk, s)
+	}
+	addImage(m, f, "A", at(-50), 10)
+	m.Wake()
+	wantRemovals(t, f)
+
+	tick(m, clk, 6)
+
+	wantRemovals(t, f, "rm-image:A")
+}
+
+func TestIdleWakesOnceOnEmergencyCrossing(t *testing.T) {
+	m, f, _, clk := newIdle(t)
+	for s := 0; s <= 5; s++ {
+		tick(m, clk, s)
+	}
+	f.disk.stat.FreeBytes = 90
+
+	before := count(f.calls, "snapshot")
+	tick(m, clk, 6)
+	if n := count(f.calls, "snapshot") - before; n != 1 {
+		t.Fatalf("Tick at 6s took %d snapshots, want 1", n)
+	}
+
+	before = count(f.calls, "snapshot")
+	for s := 7; s <= 29; s++ {
+		tick(m, clk, s)
+	}
+	if n := count(f.calls, "snapshot") - before; n != 0 {
+		t.Errorf("Ticks at 7s..29s took %d snapshots, want 0", n)
+	}
+}
+
+func TestLeavingIdleReportsAgain(t *testing.T) {
+	m, f, rec, clk := newIdle(t)
+	tick(m, clk, 0)
+
+	f.disk.stat.FreeBytes = 300
+	tick(m, clk, 1)
+	f.disk.stat.FreeBytes = 150
+	tick(m, clk, 2)
+
+	if len(rec.nothingLeft) != 2 {
+		t.Errorf("nothingLeft reported %d times, want 2", len(rec.nothingLeft))
+	}
+}
+
+func TestTickSurvivesDockerError(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	f.snapErr = errors.New("daemon unavailable")
+
+	tick(m, clk, 0)
+	wantRemovals(t, f)
+	if len(rec.nothingLeft) != 0 {
+		t.Errorf("nothingLeft = %+v, want none", rec.nothingLeft)
+	}
+
+	f.snapErr = nil
+	addImage(m, f, "A", at(-50), 100)
+	tick(m, clk, 1)
+	wantRemovals(t, f, "rm-image:A")
+}
+
+func TestTickSurvivesDiskError(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	f.disk.err = errors.New("statfs failed")
+	addImage(m, f, "A", at(-50), 100)
+
+	tick(m, clk, 0)
+	if len(f.calls) != 0 {
+		t.Fatalf("calls = %q, want none", f.calls)
+	}
+
+	f.disk.err = nil
+	tick(m, clk, 1)
+	wantRemovals(t, f, "rm-image:A")
+}
+
+func TestWakeAndStopFromOtherGoroutines(t *testing.T) {
+	m, _, _, clk := newIdle(t)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 100 {
+			m.Wake()
+		}
+		m.Stop()
+	})
+	for s := 0; s < 100; s++ {
+		tick(m, clk, s)
+	}
+	wg.Wait()
+}
