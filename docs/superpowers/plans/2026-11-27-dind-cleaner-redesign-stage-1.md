@@ -1103,7 +1103,7 @@ A pass, in `pass.go`:
 
 ```
 pass(ctx):
-  skipped = {}; tier2 = false
+  skipped = {}; tier2 = false; start = Now()   (one time for the whole pass: candidate keys must not change between iterations)
   loop:
     if stopped or ctx done            → return stopped
     stat = Disk(); p = Assess(stat, thresholds)
@@ -1114,7 +1114,7 @@ pass(ctx):
     c = first of Tier1(input) whose Key is not in skipped
     if none:
       if !tier2: if !p.BelowEmergency → return exhausted; tier2 = true
-      c = first candidate not in skipped across Tier2(input, Now())[0], [1], [2]
+      c = first candidate not in skipped across Tier2(input, start)[0], [1], [2]
       if none → return exhausted
     evict(c)        tier 1 with reason BelowMinFree, or tier 2 with reason Emergency
 
@@ -1231,6 +1231,10 @@ func TestNoOpPruneDoesNotBlockOtherBuildCache(t *testing.T) {
 	// free 90; f.pruneNoop for the tier-1 batch only; record r1@-40 (before this build), record r2@+0.5 Shared (this build)
 	// Tick → calls contain a tier-1 prune (all=false) and, after it, a tier-2 prune with all=true
 }
+func TestPassTerminatesWithAdvancingClock(t *testing.T) {
+	// the clock advances 1s on every Now() call; free 90; f.pruneNoop; record r@+0.5 Shared (this build); nothing else evictable
+	// Tick returns; calls contain exactly one prune with all=true; len(nothingLeft) == 1
+}
 func TestLeavingIdleReportsAgain(t *testing.T) {
 	// idle; free rises to 300 for one Tick; free falls to 150 → len(nothingLeft) == 2
 }
@@ -1274,7 +1278,7 @@ func (m *Manager) Shutdown(ctx context.Context)                       // the spe
 Behaviour:
 
 - **Startup.** (1) Snapshot, then `Reconcile` with `Now()` when `meta.Found && meta.PodStart.Equal(PodStart)` (a restart in the same pod), otherwise with `PodStart − 1s`. (2) Remove containers created before `PodStart`, forced, reported as tier 0 with reason `Leftover`. (3) Delete from `StatDir`: `events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod` and every `cleaner_agent_actions_*`. (4) Run the age sweep if `Config.MaxUnusedAge > 0`. (5) Report `Started` from a fresh snapshot. A snapshot error in step 1 is returned; later errors are logged.
-- **Age sweep.** Same loop shape as a pass: re-read the snapshot before every removal, take the first `policy.Expired` candidate not yet skipped, evict it as tier 1 with reason `AgeLimit`; a build-cache candidate is pruned without a bound. It runs in `Startup` and then from `Tick` whenever `Config.AgeSweepInterval` has passed since the last one, whatever the free space.
+- **Age sweep.** Same loop shape as a pass, with one `now` taken at the start of the sweep and used for every `policy.Expired` call, so candidate keys stay stable: re-read the snapshot before every removal, take the first `policy.Expired` candidate not yet skipped, evict it as tier 1 with reason `AgeLimit`; a build-cache candidate is pruned without a bound. It runs in `Startup` and then from `Tick` whenever `Config.AgeSweepInterval` has passed since the last one, whatever the free space.
 - **Containers and pinned volumes.** Leftover removal and shutdown follow the pass's rule: a container is removed with its anonymous volumes unless one of the volumes it mounts is pinned by `KeepVolumes`; then it is removed without volumes.
 - **State writes.** At the end of every `Tick`: if `Usage.Dirty()` and `Config.StateWriteInterval` has passed since the last attempt, `Save`. A failed save is logged and retried after the next interval.
 - **Shutdown.** Save the state; remove every container, forced; remove each image from `ImagesByLabel("io.codefresh.operationName=Exporting volume data")` that is not pinned; `PruneNetworks`; report `Finished` with the per-tier totals and current free bytes. Each step logs its error and continues. When `ctx` is done the remaining Docker steps are skipped and `Finished` is still reported. In dry run the three Docker steps only log.
@@ -1309,6 +1313,7 @@ func TestAgeSweep(t *testing.T) {
 	// Startup → removals == ["rm-image:A"]; evicted[0].Reason == AgeLimit, Tier == 1
 	// add image C last used 80h ago; a Tick 59 minutes after Startup removes nothing; a Tick at 60 minutes removes C
 	// with MaxUnusedAge 0 nothing is ever removed at free 900
+	// with a clock advancing 1s on every Now() call and f.pruneNoop: one old record → Startup returns after exactly one prune call
 }
 func TestStateWrittenAtMostOncePerInterval(t *testing.T) {
 	// StateWriteInterval 10s; TouchImage every second for 25 Ticks
