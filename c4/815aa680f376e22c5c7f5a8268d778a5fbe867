@@ -1,0 +1,42 @@
+cleaner/dind-cleaner/go.mod
+  s_a87550ddb4aa08::t_d214abc2acfd71 6
+.github/workflows/unit-tests.yaml
+  s_a87550ddb4aa08::t_9796690c0183f7 1-22
+cleaner/dind-cleaner/internal/config/config.go
+  s_a87550ddb4aa08::t_d214abc2acfd71 47-48,65,68
+  s_a87550ddb4aa08::t_5ed150b53c5533 1-46,49-64,66-67,69-165
+cleaner/dind-cleaner/internal/config/pins_test.go
+  s_a87550ddb4aa08::t_623b50aa47c5f8 1-31
+cleaner/dind-cleaner/internal/config/pins.go
+  s_a87550ddb4aa08::t_623b50aa47c5f8 1-46
+cleaner/dind-cleaner/internal/config/levels.go
+  s_a87550ddb4aa08::t_d214abc2acfd71 126-129
+  s_a87550ddb4aa08::t_5ed150b53c5533 1-125,130-165
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_a87550ddb4aa08::t_623b50aa47c5f8 1-135,137-141,143-147,149-153,155-163,165-179,182-288,293-305
+  s_a87550ddb4aa08::t_d214abc2acfd71 164,289-292
+  s_a87550ddb4aa08::t_5ed150b53c5533 136,142,148,154,180-181
+cleaner/dind-cleaner/internal/config/levels_test.go
+  s_a87550ddb4aa08::t_623b50aa47c5f8 1-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c4815aa680f376e22c5c7f5a8268d778a5fbe867",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
