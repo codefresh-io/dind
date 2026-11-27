@@ -1,0 +1,30 @@
+cleaner/dind-cleaner/internal/manager/lifecycle_test.go
+  s_34dae121d84554::t_8259b0ccdf8030 343-362,424-427
+cleaner/dind-cleaner/internal/manager/shutdown.go
+  s_34dae121d84554::t_889a49e1b5dd6f 18-23,34-36,42,46,50,58,60,62,65,69,73,84,86,88
+cleaner/dind-cleaner/internal/report/report_test.go
+  s_34dae121d84554::t_74df50107613a7 56-57
+cleaner/dind-cleaner/internal/report/report.go
+  s_34dae121d84554::t_56ebd17fdd7e7e 52-54,126,135-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "df68323bb178d181bbd023a5f8c5cc58b13a67b6",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
