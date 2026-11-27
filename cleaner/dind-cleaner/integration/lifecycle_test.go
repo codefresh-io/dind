@@ -41,13 +41,30 @@ func dockerdArgs(t *testing.T, p *Pod) string {
 	return ""
 }
 
-func cleanerRunning(p *Pod) bool {
+func cleanerArgs(p *Pod) string {
 	for _, args := range processArgs(p) {
 		if strings.HasPrefix(args, "dind-cleaner ") {
-			return true
+			return args
 		}
 	}
-	return false
+	return ""
+}
+
+func cleanerRunning(p *Pod) bool {
+	return cleanerArgs(p) != ""
+}
+
+func cleanerPodStart(t *testing.T, p *Pod) string {
+	t.Helper()
+	args := cleanerArgs(p)
+	fields := strings.Fields(args)
+	for i, f := range fields {
+		if f == "--pod-start" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+	}
+	t.Fatalf("pod %s: no dind-cleaner process with --pod-start: %q", p.Name, args)
+	return ""
 }
 
 func TestScenarioEffectiveDaemonConfig(t *testing.T) {
@@ -129,19 +146,30 @@ func TestScenarioDisabled(t *testing.T) {
 		if logs := p.Logs(); strings.Contains(logs, "restarting") {
 			t.Errorf("env %v: the disabled cleaner was restarted:\n%s", podEnv, logs)
 		}
-		p.Stop(30 * time.Second)
+		took := p.Stop(30 * time.Second)
+		logs := p.Logs()
+		if strings.Contains(logs, "Stopping dind-cleaner") {
+			t.Errorf("env %v: the shutdown tried to stop a cleaner that had already exited:\n%s", podEnv, logs)
+		}
+		if took >= 10*time.Second {
+			t.Errorf("env %v: docker stop took %s, want well under the 20s shutdown timeout\n%s", podEnv, took, logs)
+		}
 	}
 }
 
 func TestScenarioCleanerRestarted(t *testing.T) {
 	p := NewEnv(t).StartPod(t, PodOptions{Env: map[string]string{"CLEANER_RESTART_INTERVAL_SECONDS": "2"}})
 	waitCleanerStarted(t, p, 1)
+	podStart := cleanerPodStart(t, p)
 
 	p.Exec("pkill", "-9", "-x", "dind-cleaner")
 	Eventually(t, 20*time.Second, "the cleaner to be restarted once", func() bool {
 		logs := p.Logs()
-		return strings.Count(logs, cleanerStartedMsg) == 2 && strings.Count(logs, "restarting in 2s") == 1
+		return strings.Count(logs, cleanerStartedMsg) == 2 && strings.Count(logs, "restarting in 2s") == 1 && cleanerRunning(p)
 	})
+	if restarted := cleanerPodStart(t, p); restarted != podStart {
+		t.Errorf("the restarted cleaner has --pod-start %s, want %s as before the restart", restarted, podStart)
+	}
 }
 
 func TestScenarioShutdownInsideTimeout(t *testing.T) {
