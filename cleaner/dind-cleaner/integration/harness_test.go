@@ -177,6 +177,10 @@ func (e *Env) StartPod(t *testing.T, o PodOptions) *Pod {
 	}
 }
 
+func (p *Pod) Host() string {
+	return p.host
+}
+
 func (p *Pod) Docker(args ...string) (string, error) {
 	return p.docker(nil, args...)
 }
