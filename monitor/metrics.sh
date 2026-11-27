@@ -11,13 +11,6 @@ DOCKERD_DATA_ROOT=${DOCKERD_DATA_ROOT:-/var/lib/docker}
 DIND_VOLUME_STAT_DIR=${DIND_VOLUME_STAT_DIR:-${DOCKERD_DATA_ROOT}/dind-volume}
 mkdir -p ${DIND_VOLUME_STAT_DIR}
 
-LAST_CLEANED_TS_FILE=${DIND_VOLUME_STAT_DIR}/last_cleaned_ts
-LAST_PRUNED_TS_FILE=${DIND_VOLUME_STAT_DIR}/last_pruned_ts
-
-CLEANER_AGENT_ACTIONS_CONTAINERS_FILE=${DIND_VOLUME_STAT_DIR}/cleaner_agent_actions_containers
-CLEANER_AGENT_ACTIONS_VOLUMES_FILE=${DIND_VOLUME_STAT_DIR}/cleaner_agent_actions_volumes
-CLEANER_AGENT_ACTIONS_IMAGES_FILE=${DIND_VOLUME_STAT_DIR}/cleaner_agent_actions_images
-
 echo "Started $0 at $(date)
 METRIC_FILE=${METRIC_FILE}
 DOCKERD_DATA_ROOT=${DOCKERD_DATA_ROOT}
@@ -91,67 +84,6 @@ docker_volume_inodes_available{$LABELS} ${DOCKER_VOLUME_INODES_AVAILABLE}
 docker_volume_inodes_usage{$LABELS} ${DOCKER_VOLUME_INODES_USAGE}
 
 EOF
-
-  ## Metrics for last cleaned and last_pruned ts
-  if [[ -f ${LAST_CLEANED_TS_FILE} ]]; then
-     DOCKER_VOLUME_LAST_CLEANED_TS=$(cat ${LAST_CLEANED_TS_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_last_cleaned_ts gauge
-# HELP docker_volume_last_cleaned_ts volume last cleaned by docker-clean.sh timestamp
-docker_volume_last_cleaned_ts{$LABELS} ${DOCKER_VOLUME_LAST_CLEANED_TS}
-
-EOF
-  fi
-
-  if [[ -f ${LAST_PRUNED_TS_FILE} ]]; then
-     DOCKER_VOLUME_LAST_PRUNED_TS=$(cat ${LAST_PRUNED_TS_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_last_pruned_ts gauge
-# HELP docker_volume_last_pruned_ts volume last pruned by docker-clean.sh timestamp
-docker_volume_last_pruned_ts{$LABELS} ${DOCKER_VOLUME_LAST_PRUNED_TS}
-
-EOF
-  fi
-
-  if [[ -f ${CLEANER_AGENT_ACTIONS_CONTAINERS_FILE} ]]; then
-     CLEANER_AGENT_ACTIONS_CONTAINERS=$(cat ${CLEANER_AGENT_ACTIONS_CONTAINERS_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_cleaner_agent_actions_containers gauge
-# HELP docker_volume_cleaner_agent_actions_containers container cleans done by cleaner_agent.sh
-docker_volume_cleaner_agent_actions_containers{$LABELS} ${CLEANER_AGENT_ACTIONS_CONTAINERS}
-
-EOF
-  fi
-
-  if [[ -f ${CLEANER_AGENT_ACTIONS_VOLUMES_FILE} ]]; then
-     CLEANER_AGENT_ACTIONS_VOLUMES=$(cat ${CLEANER_AGENT_ACTIONS_VOLUMES_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_cleaner_agent_actions_volumes gauge
-# HELP docker_volume_cleaner_agent_actions_volumes volumes cleans done by cleaner_agent.sh
-docker_volume_cleaner_agent_actions_volumes{$LABELS} ${CLEANER_AGENT_ACTIONS_VOLUMES}
-
-EOF
-  fi
-
-  if [[ -f ${CLEANER_AGENT_ACTIONS_IMAGES_FILE} ]]; then
-     CLEANER_AGENT_ACTIONS_IMAGES=$(cat ${CLEANER_AGENT_ACTIONS_IMAGES_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_cleaner_agent_actions_images gauge
-# HELP docker_volume_cleaner_agent_actions_images images cleans done by cleaner_agent.sh
-docker_volume_cleaner_agent_actions_images{$LABELS} ${CLEANER_AGENT_ACTIONS_IMAGES}
-
-EOF
-  fi
-
-  if [[ -f ${CLEANER_AGENT_ACTIONS_PURGES_FILE} ]]; then
-     CLEANER_AGENT_ACTIONS_PURGES=$(cat ${CLEANER_AGENT_ACTIONS_PURGES_FILE})
-     cat <<EOF >> $METRIC_FILE_TMP
-# TYPE docker_volume_cleaner_agent_actions_purges gauge
-# HELP docker_volume_cleaner_agent_actions_purges docker purges done by cleaner_agent.sh
-docker_volume_cleaner_agent_actions_purges{$LABELS} ${CLEANER_AGENT_ACTIONS_PURGES}
-
-EOF
-  fi
 
   mv ${METRIC_FILE_TMP} ${METRIC_FILE}
   sleep $COLLECT_INTERVAL

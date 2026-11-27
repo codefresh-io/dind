@@ -80,7 +80,7 @@ func TestBinaryAgainstDaemon(t *testing.T) {
 	}
 
 	start := time.Now()
-	out := p.Exec("sh", "-c", `CLEANER_ENABLED=false dind-cleaner `+runArgs+` 2>&1; echo "exit=$?"`)
+	out := p.Exec("sh", "-c", `DISABLE_CLEANER_AGENT= CLEANER_ENABLED=false dind-cleaner `+runArgs+` 2>&1; echo "exit=$?"`)
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the disabled cleaner took %s to exit", took)
 	}

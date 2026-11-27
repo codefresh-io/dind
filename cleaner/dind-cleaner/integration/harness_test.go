@@ -211,6 +211,86 @@ func (p *Pod) Logs() string {
 	return string(out)
 }
 
+type Eviction struct {
+	Kind, ID, Reason string
+	Tier             int
+	LastUsed         time.Time
+	DryRun           bool
+}
+
+func (p *Pod) Evictions() []Eviction {
+	p.t.Helper()
+	return parseEvictions(p.t, p.Logs())
+}
+
+func parseEvictions(t *testing.T, logs string) []Eviction {
+	t.Helper()
+	var evictions []Eviction
+	for _, line := range strings.Split(logs, "\n") {
+		attrs, err := parseLogLine(line)
+		if err != nil || attrs["component"] != "dind-cleaner" || (attrs["msg"] != "evicted" && attrs["msg"] != "would evict") {
+			continue
+		}
+		e := Eviction{Kind: attrs["kind"], ID: attrs["id"], Reason: attrs["reason"], DryRun: attrs["msg"] == "would evict"}
+		if e.Tier, err = strconv.Atoi(attrs["tier"]); err != nil {
+			t.Fatalf("eviction line with an invalid tier: %v\n%s", err, line)
+		}
+		if e.LastUsed, err = time.Parse(time.RFC3339Nano, attrs["last_used"]); err != nil {
+			t.Fatalf("eviction line with an invalid last_used: %v\n%s", err, line)
+		}
+		evictions = append(evictions, e)
+	}
+	return evictions
+}
+
+// parseLogLine reads the key=value pairs of a log/slog text line, whose
+// quoted values use Go string syntax.
+func parseLogLine(line string) (map[string]string, error) {
+	attrs := map[string]string{}
+	rest := strings.TrimSpace(line)
+	for rest != "" {
+		eq := strings.IndexByte(rest, '=')
+		if eq <= 0 || strings.ContainsAny(rest[:eq], " \"") {
+			return nil, fmt.Errorf("not a key=value pair at %q", rest)
+		}
+		key := rest[:eq]
+		rest = rest[eq+1:]
+		var value string
+		if strings.HasPrefix(rest, `"`) {
+			end := 1
+			for end < len(rest) && rest[end] != '"' {
+				if rest[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(rest) {
+				return nil, fmt.Errorf("unterminated quoted value for %s", key)
+			}
+			var err error
+			if value, err = strconv.Unquote(rest[:end+1]); err != nil {
+				return nil, fmt.Errorf("value for %s: %w", key, err)
+			}
+			rest = rest[end+1:]
+		} else {
+			end := strings.IndexByte(rest, ' ')
+			if end < 0 {
+				end = len(rest)
+			}
+			value = rest[:end]
+			rest = rest[end:]
+		}
+		attrs[key] = value
+		rest = strings.TrimLeft(rest, " ")
+	}
+	return attrs, nil
+}
+
+func (p *Pod) Exists(path string) bool {
+	_, err := hostDocker(nil, "exec", p.Name, "test", "-e", path)
+	return err == nil
+}
+
 func (p *Pod) Stop(grace time.Duration) time.Duration {
 	p.t.Helper()
 	start := time.Now()
