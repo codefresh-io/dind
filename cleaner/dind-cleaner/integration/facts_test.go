@@ -568,6 +568,11 @@ func TestFactBuildKitBaseImage(t *testing.T) {
 			t.Errorf("the BuildKit build emitted image event %s for its base %s", m.Action, busybox)
 		}
 	}
+	probe := seen.len()
+	p.MustDocker("volume", "create", "probe")
+	if _, ok := seen.await(probe, func(m events.Message) bool { return m.Type == events.VolumeEventType && m.Actor.ID == "probe" }); !ok {
+		t.Fatalf("the event stream did not see volume probe being created, so its silence during the build proves nothing:\n%s", seen.dump(before))
+	}
 
 	if _, err := p.API.ImageRemove(ctx, baseID, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
 		t.Fatalf("removing the base image %s by ID with force: %v", baseID, err)
