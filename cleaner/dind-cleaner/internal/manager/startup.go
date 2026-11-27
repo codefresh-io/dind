@@ -43,8 +43,6 @@ func (m *Manager) Startup(ctx context.Context, meta usage.Meta) error {
 	return nil
 }
 
-// removeLeftovers removes the containers an unclean shutdown of an earlier
-// pod left behind.
 func (m *Manager) removeLeftovers(ctx context.Context, snap inventory.Snapshot) {
 	skipped := map[string]bool{}
 	for _, c := range snap.Containers {

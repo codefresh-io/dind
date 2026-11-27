@@ -55,13 +55,10 @@ func New(o Options, d Deps) *Manager {
 	return &Manager{o: o, d: d, totals: map[int]report.Totals{}}
 }
 
-// Wake tells the manager that an event may have created candidates.
 func (m *Manager) Wake() { m.woken.Store(true) }
 
-// Stop makes passes and sweeps return before their next removal.
 func (m *Manager) Stop() { m.stopped.Store(true) }
 
-// Tick is one loop iteration, called every Config.CheckInterval.
 func (m *Manager) Tick(ctx context.Context) {
 	stat, err := m.d.Disk()
 	if err != nil {

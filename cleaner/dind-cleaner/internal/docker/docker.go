@@ -100,7 +100,6 @@ func (c *Client) Snapshot(ctx context.Context) (inventory.Snapshot, error) {
 	return snap, nil
 }
 
-// Containers lists every container, in any state.
 func (c *Client) Containers(ctx context.Context) ([]inventory.Container, error) {
 	ctx, cancel := c.call(ctx)
 	defer cancel()
@@ -191,8 +190,7 @@ func (c *Client) PruneNetworks(ctx context.Context) error {
 	return err
 }
 
-// Events streams container, image and volume events from since until ctx is
-// done. It is not bounded by the call timeout: the stream lives as long as ctx.
+// Events is not bounded by the call timeout: the stream lives as long as ctx.
 func (c *Client) Events(ctx context.Context, since time.Time) (<-chan Event, <-chan error) {
 	return c.stream(ctx, client.EventsListOptions{
 		Since:   stamp(since),
@@ -200,8 +198,9 @@ func (c *Client) Events(ctx context.Context, since time.Time) (<-chan Event, <-c
 	})
 }
 
-// Replay returns the events Docker still holds from since to until, of every
-// type. Docker ends such a request by itself, so the call timeout bounds it.
+// Replay is not filtered by type, so the caller can tell whether Docker's
+// event buffer was full. Docker ends a request with until by itself, so the
+// call timeout bounds it.
 func (c *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, error) {
 	ctx, cancel := c.call(ctx)
 	defer cancel()

@@ -60,7 +60,9 @@ func (f fakeLifecycle) Shutdown(context.Context) { f.s.add("shutdown") }
 func serveAsync(s *steps, track func(ready func()), term <-chan struct{}, ticks <-chan time.Time) <-chan int {
 	code := make(chan int, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	go func() { code <- serve(context.Background(), fakeLifecycle{s}, track, usage.Meta{}, term, ticks, logger) }()
+	go func() {
+		code <- serve(context.Background(), fakeLifecycle{s}, track, usage.Meta{}, term, ticks, logger)
+	}()
 	return code
 }
 

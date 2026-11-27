@@ -36,8 +36,8 @@ type Meta struct {
 	Age      time.Duration
 }
 
-// SamePod reports whether the state file was written by the pod that started
-// at podStart, that is, whether the cleaner was restarted inside that pod.
+// SamePod reports whether the cleaner was restarted inside the pod that wrote
+// the state file.
 func (m Meta) SamePod(podStart time.Time) bool {
 	return m.Found && m.PodStart.Equal(podStart)
 }
