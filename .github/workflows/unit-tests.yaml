@@ -1,0 +1,22 @@
+name: Unit tests
+
+on:
+  pull_request:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: cleaner/dind-cleaner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cleaner/dind-cleaner/go.mod
+          cache-dependency-path: cleaner/dind-cleaner/go.sum
+      - run: go vet ./...
+      - run: go vet -tags integration ./integration/...
+      - run: go test -race ./...
