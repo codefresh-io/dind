@@ -69,7 +69,7 @@ func (m *Manager) pass(ctx context.Context) passResult {
 		res.input = in
 
 		c, ok := first(policy.Tier1(in), skipped)
-		tier := 1
+		tier, reason := 1, report.BelowMinFree
 		if !ok {
 			if !tier2 {
 				if !p.BelowEmergency {
@@ -83,9 +83,9 @@ func (m *Manager) pass(ctx context.Context) passResult {
 				res.outcome = exhausted
 				return res
 			}
-			tier = 2
+			tier, reason = 2, report.Emergency
 		}
-		if err := m.evict(ctx, c, tier, snap, p, skipped); err != nil {
+		if err := m.evict(ctx, c, tier, reason, snap, p, skipped); err != nil {
 			m.d.Logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
@@ -114,7 +114,7 @@ func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate,
 
 // evict removes c and reports it. A failed removal only skips c for the rest
 // of the pass; the returned error means free space could not be read.
-func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
+func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
 	before, err := m.d.Disk()
 	if err != nil {
 		return err
@@ -125,12 +125,9 @@ func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, snap 
 		Tags:       c.Tags,
 		LastUsed:   c.LastUsed,
 		Tier:       tier,
-		Reason:     report.BelowMinFree,
+		Reason:     reason,
 		FreeBefore: before.FreeBytes,
 		FreeAfter:  before.FreeBytes,
-	}
-	if tier == 2 {
-		e.Reason = report.Emergency
 	}
 	if m.o.Config.DryRun {
 		e.DryRun = true
@@ -170,10 +167,8 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 	case policy.Volume:
 		return m.d.Docker.RemoveVolume(ctx, c.ID)
 	case policy.Container:
-		// Pinned volumes are never evicted, so a container mounting one keeps
-		// all its volumes; its unpinned anonymous ones become candidates later.
-		removeVolumes := !m.o.Config.KeepVolumes.Match(containerVolumes(snap, c.ID)...)
-		return m.d.Docker.RemoveContainer(ctx, c.ID, false, removeVolumes)
+		// Tier 0 is leftovers from an unclean shutdown, which may still run.
+		return m.removeContainer(ctx, snap, c.ID, tier == 0)
 	case policy.BuildCache:
 		if c.Until.IsZero() {
 			return errors.New("build-cache candidate has no until bound")
@@ -196,6 +191,13 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 		return nil
 	}
 	return fmt.Errorf("unknown candidate kind %q", c.Kind)
+}
+
+func (m *Manager) removeContainer(ctx context.Context, snap inventory.Snapshot, id string, force bool) error {
+	// Pinned volumes are never evicted, so a container mounting one keeps
+	// all its volumes; its unpinned anonymous ones become candidates later.
+	removeVolumes := !m.o.Config.KeepVolumes.Match(containerVolumes(snap, id)...)
+	return m.d.Docker.RemoveContainer(ctx, id, force, removeVolumes)
 }
 
 func containerVolumes(snap inventory.Snapshot, id string) []string {

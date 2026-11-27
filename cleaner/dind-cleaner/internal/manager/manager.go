@@ -45,6 +45,9 @@ type Manager struct {
 	lastPass           time.Time
 	lastBelowEmergency bool
 
+	lastSweep     time.Time
+	lastSaveTried time.Time
+
 	totals map[int]report.Totals
 }
 
@@ -64,6 +67,12 @@ func (m *Manager) Tick(ctx context.Context) {
 	if err != nil {
 		m.d.Logger.Error("cannot read free space", "error", err)
 		return
+	}
+	defer m.saveIfDue()
+	if m.o.Config.MaxUnusedAge > 0 {
+		if now := m.d.Now(); now.Sub(m.lastSweep) >= m.o.Config.AgeSweepInterval {
+			m.sweep(ctx, now)
+		}
 	}
 	p := policy.Assess(stat, m.o.Thresholds)
 	if !p.BelowEmergency {
@@ -94,6 +103,26 @@ func (m *Manager) Tick(ctx context.Context) {
 		if woken {
 			m.woken.Store(true)
 		}
+	}
+}
+
+// saveIfDue writes the state file when it has changed, at most once per
+// Config.StateWriteInterval. A failed write waits for the next interval too.
+func (m *Manager) saveIfDue() {
+	if !m.d.Usage.Dirty() {
+		return
+	}
+	now := m.d.Now()
+	if now.Sub(m.lastSaveTried) < m.o.Config.StateWriteInterval {
+		return
+	}
+	m.lastSaveTried = now
+	m.saveState()
+}
+
+func (m *Manager) saveState() {
+	if err := m.d.Usage.Save(m.o.StatePath, m.o.PodStart); err != nil {
+		m.d.Logger.Error("cannot write the state file", "path", m.o.StatePath, "error", err)
 	}
 }
 
