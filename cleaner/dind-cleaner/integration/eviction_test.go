@@ -49,14 +49,40 @@ func fill(p *Pod, below int64) []string {
 	return ids
 }
 
+// absent runs an inspect command and reports whether the object does not
+// exist. Any other error fails the test, so a daemon or transport error never
+// passes for an eviction.
+func absent(p *Pod, args ...string) bool {
+	p.t.Helper()
+	_, err := p.Docker(args...)
+	if err == nil {
+		return false
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "no such") {
+		return true
+	}
+	p.t.Fatalf("pod %s: %v", p.Name, err)
+	return false
+}
+
 func has(p *Pod, ref string) bool {
-	_, err := p.Docker("image", "inspect", ref)
-	return err == nil
+	p.t.Helper()
+	return !absent(p, "image", "inspect", ref)
 }
 
 func imageIDOf(p *Pod, ref string) string {
 	p.t.Helper()
 	return p.MustDocker("image", "inspect", "-f", "{{.Id}}", ref)
+}
+
+func createdOf(p *Pod, ref string) time.Time {
+	p.t.Helper()
+	out := p.MustDocker("image", "inspect", "-f", "{{.Created}}", ref)
+	created, err := time.Parse(time.RFC3339Nano, out)
+	if err != nil {
+		p.t.Fatalf("pod %s: image %s has Created %q: %v", p.Name, ref, out, err)
+	}
+	return created
 }
 
 // settle waits until no eviction has been logged for settleQuiet, so a pass
@@ -160,7 +186,7 @@ func TestScenarioEvictsLeastRecentlyUsed(t *testing.T) {
 	if has(b, "img-02") {
 		t.Error("img-02, the least recently used unpinned image, is still there")
 	}
-	if _, err := b.Docker("volume", "inspect", "old-vol"); err == nil {
+	if !absent(b, "volume", "inspect", "old-vol") {
 		t.Error("volume old-vol is still there")
 	}
 	for i, e := range evs {
@@ -253,7 +279,9 @@ func TestScenarioBuildCacheInQueue(t *testing.T) {
 			clLayers = append(clLayers, id)
 		}
 	}
-	t.Logf("cl:1 layer images: %v", clLayers)
+	if len(clLayers) != 2 {
+		t.Fatalf("cl:1 has layer images %v, want its leaf and the image of its first RUN", clLayers)
+	}
 	lv := levelsOf(a)
 	imgs := fill(a, lv.min+80*mib)
 	a.Stop(30 * time.Second)
@@ -295,9 +323,17 @@ func TestScenarioSecondPodSeesUsageLog(t *testing.T) {
 	env := NewEnv(t)
 	a := env.StartPod(t, PodOptions{})
 	saveLogsOnFailure(t, a)
-	a.ImportImage("a-1", fillerMiB)
-	a2 := a.ImportImage("a-2", fillerMiB)
-	a.ImportImage("a-3", fillerMiB)
+	var imported []string
+	for n := 1; n <= 3; n++ {
+		if n > 1 {
+			time.Sleep(time.Second)
+		}
+		imported = append(imported, a.ImportImage(fmt.Sprintf("a-%d", n), fillerMiB))
+	}
+	a2 := imported[1]
+	if c1, c2 := createdOf(a, "a-1"), createdOf(a, "a-2"); !c1.Before(c2) {
+		t.Fatalf("a-1 was created at %s, not before a-2 at %s", c1, c2)
+	}
 	a.MustDocker("tag", "a-1", "again:1")
 	lv := levelsOf(a)
 	fill(a, lv.min+80*mib)
@@ -363,6 +399,9 @@ func TestScenarioBackstopStaysInert(t *testing.T) {
 			unused = append(unused, r.ID)
 		}
 	}
+	if len(unused) == 0 {
+		t.Fatal("the builds left no build cache record that is not in use")
+	}
 	time.Sleep(90 * time.Second)
 	listed := ids(p.BuildCache())
 	for _, id := range unused {
@@ -380,19 +419,23 @@ func TestScenarioUnpushedImageOutlives(t *testing.T) {
 	p := NewEnv(t).StartPod(t, PodOptions{})
 	saveLogsOnFailure(t, p)
 	busybox := p.SeedBusybox()
-	var pulled []string
-	for n := 1; n <= 2; n++ {
-		ref := fmt.Sprintf("p-%d", n)
-		p.ImportImage(ref, fillerMiB)
-		pulled = append(pulled, p.PushPull(ref))
-	}
+	// l-1 is the least recently used item and held is older than the pulled
+	// images, so a plain oldest-first queue would fail this test.
+	p.ClassicBuild(blobDockerfile(busybox, 2, fillerMiB), "-t", "l-1")
+	l1ID := imageIDOf(p, "l-1")
 	p.ClassicBuild(blobDockerfile(busybox, 1, fillerMiB), "-t", "h-1")
 	h1 := p.PushPull("h-1")
 	h1ID := imageIDOf(p, h1)
 	p.MustDocker("run", "--name", "held", h1, "true")
 	heldID := p.MustDocker("inspect", "-f", "{{.Id}}", "held")
-	p.ClassicBuild(blobDockerfile(busybox, 2, fillerMiB), "-t", "l-1")
-	l1ID := imageIDOf(p, "l-1")
+	var pulled, pulledIDs []string
+	for n := 1; n <= 2; n++ {
+		ref := fmt.Sprintf("p-%d", n)
+		p.ImportImage(ref, fillerMiB)
+		remote := p.PushPull(ref)
+		pulled = append(pulled, remote)
+		pulledIDs = append(pulledIDs, imageIDOf(p, remote))
+	}
 	lv := levelsOf(p)
 	fillerContainer(p, busybox, lv, 50*mib)
 
@@ -400,8 +443,7 @@ func TestScenarioUnpushedImageOutlives(t *testing.T) {
 		if has(p, pulled[0]) || has(p, pulled[1]) || has(p, h1) {
 			return false
 		}
-		_, err := p.Docker("inspect", "held")
-		return err != nil
+		return absent(p, "container", "inspect", "held")
 	})
 	if !has(p, "l-1") {
 		t.Error("l-1, built in this build and not pushed, was evicted")
@@ -410,6 +452,11 @@ func TestScenarioUnpushedImageOutlives(t *testing.T) {
 	logEvictions(t, evs)
 
 	held, image := indexOf(evs, evictionOf(heldID)), indexOf(evs, evictionOf(h1ID))
+	for n, id := range pulledIDs {
+		if i := indexOf(evs, evictionOf(id)); i < 0 || held >= 0 && i > held {
+			t.Errorf("p-%d (%s) is eviction %d, want it evicted before container held (%d)", n+1, id, i, held)
+		}
+	}
 	if held < 0 || image < 0 || held > image {
 		t.Errorf("container held is eviction %d and its image h-1 is eviction %d, want the container first", held, image)
 	}
