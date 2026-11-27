@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codefresh-io/dind-cleaner/internal/config"
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
 )
 
@@ -20,6 +21,7 @@ const (
 
 type StartSummary struct {
 	Disk                               disk.Stat
+	Levels                             config.Thresholds
 	Images, Volumes, BuildCacheRecords int
 	BuildCacheBytes                    int64
 	StateFound                         bool
@@ -72,6 +74,12 @@ func (r *logReporter) Started(s StartSummary) {
 		slog.Int64("total_bytes", s.Disk.TotalBytes),
 		slog.Int64("free_inodes", s.Disk.FreeInodes),
 		slog.Int64("total_inodes", s.Disk.TotalInodes),
+		slog.Int64("min_free_bytes", s.Levels.Space.Min),
+		slog.Int64("target_free_bytes", s.Levels.Space.Target),
+		slog.Int64("emergency_free_bytes", s.Levels.Space.Emergency),
+		slog.Int64("min_free_inodes", s.Levels.Inodes.Min),
+		slog.Int64("target_free_inodes", s.Levels.Inodes.Target),
+		slog.Int64("emergency_free_inodes", s.Levels.Inodes.Emergency),
 		slog.Int("images", s.Images),
 		slog.Int("volumes", s.Volumes),
 		slog.Int("build_cache_records", s.BuildCacheRecords),

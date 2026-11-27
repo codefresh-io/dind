@@ -112,6 +112,21 @@ func TestLoadLevels(t *testing.T) {
 			env:       map[string]string{"CLEANER_SPACE_MIN_FREE": "12.5%"},
 			wantSpace: Levels{pct(12.5), pct(25), pct(10)},
 		},
+		{
+			name: "sizes with any unit",
+			env: map[string]string{
+				"CLEANER_SPACE_MIN_FREE": "512m", "CLEANER_SPACE_TARGET_FREE": "1GiB", "CLEANER_SPACE_EMERGENCY_FREE": "4096b",
+			},
+			wantSpace: Levels{Level{Bytes: 512 << 20}, Level{Bytes: 1 << 30}, Level{Bytes: 4096}},
+		},
+		{
+			name: "unitless sizes are invalid",
+			env: map[string]string{
+				"CLEANER_SPACE_MIN_FREE": "20", "CLEANER_SPACE_TARGET_FREE": "25", "CLEANER_SPACE_EMERGENCY_FREE": "10",
+			},
+			wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_SPACE_MIN_FREE",
+		},
+		{name: "unitless emergency is invalid", env: map[string]string{"CLEANER_SPACE_EMERGENCY_FREE": "1073741824"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_SPACE_EMERGENCY_FREE"},
 		{name: "invalid abc", env: map[string]string{"CLEANER_SPACE_MIN_FREE": "abc"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_SPACE_MIN_FREE"},
 		{name: "invalid 0%", env: map[string]string{"CLEANER_SPACE_MIN_FREE": "0%"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_SPACE_MIN_FREE"},
 		{name: "invalid 100%", env: map[string]string{"CLEANER_SPACE_MIN_FREE": "100%"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_SPACE_MIN_FREE"},

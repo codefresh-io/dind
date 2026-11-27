@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/docker/go-units"
 )
@@ -95,7 +96,9 @@ func parseLevel(value string, percentOnly bool) (Level, bool) {
 	if p, ok := parsePercent(value); ok {
 		return Level{Percent: p}, true
 	}
-	if percentOnly || strings.HasSuffix(value, "%") {
+	// A bare number would be read as bytes, so a forgotten % sign would turn
+	// the cleaner off without a word.
+	if percentOnly || value == "" || !unicode.IsLetter(rune(value[len(value)-1])) {
 		return Level{}, false
 	}
 	b, err := units.RAMInBytes(value)
@@ -140,7 +143,7 @@ func loadLevels(getenv func(string) string, v levelVars) (Levels, []string) {
 		}
 		level, ok := parseLevel(value, v.percentOnly)
 		if !ok {
-			want := "a percentage between 0% and 100% or a size such as 5GB"
+			want := "a percentage between 0% and 100% or a size with a unit such as 5GB"
 			if v.percentOnly {
 				want = "a percentage between 0% and 100%"
 			}

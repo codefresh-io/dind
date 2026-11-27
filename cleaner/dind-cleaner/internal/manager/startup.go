@@ -101,6 +101,7 @@ func (m *Manager) reportStart(ctx context.Context, fallback inventory.Snapshot, 
 	}
 	m.d.Reporter.Started(report.StartSummary{
 		Disk:              stat,
+		Levels:            m.o.Thresholds,
 		Images:            len(snap.Images),
 		Volumes:           len(snap.Volumes),
 		BuildCacheRecords: len(snap.BuildCache),

@@ -126,6 +126,7 @@ func TestStartupReportsSummary(t *testing.T) {
 	}
 	want := report.StartSummary{
 		Disk:   f.disk.stat,
+		Levels: m.o.Thresholds,
 		Images: 2, Volumes: 1, BuildCacheRecords: 2, BuildCacheBytes: 30,
 		StateFound: true, StateAge: 90 * time.Second,
 	}
