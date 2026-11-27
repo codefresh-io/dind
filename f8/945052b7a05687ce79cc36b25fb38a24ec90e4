@@ -1,0 +1,36 @@
+cleaner/dind-cleaner/integration/harness_test.go
+  s_a87550ddb4aa08::t_93688f2d7639e4 180-183
+cleaner/dind-cleaner/internal/docker/docker_test.go
+  s_a87550ddb4aa08::t_f4bbd97191f34a 1-65
+cleaner/dind-cleaner/go.mod
+  s_a87550ddb4aa08::t_2577b0bc7a2693 6
+cleaner/dind-cleaner/integration/adapter_test.go
+  s_a87550ddb4aa08::t_93688f2d7639e4 1-284
+cleaner/dind-cleaner/internal/docker/convert_test.go
+  s_a87550ddb4aa08::t_f4bbd97191f34a 1-91
+cleaner/dind-cleaner/internal/docker/convert.go
+  s_a87550ddb4aa08::t_bd429d29a95d9c 1-93
+cleaner/dind-cleaner/internal/docker/docker.go
+  s_a87550ddb4aa08::t_8b304def4758df 1-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f8945052b7a05687ce79cc36b25fb38a24ec90e4",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
