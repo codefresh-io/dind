@@ -1,0 +1,25 @@
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_34dae121d84554::t_aafa4d9c661e78 75,89,94-100,127,131-132,162,164,174-175,180,197-204,215-217,229,239,289-290,318,344-352
+  s_34dae121d84554::t_cbf42b17880818 300-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f950e581fa9761efed645940b224fa621c693fc4",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
