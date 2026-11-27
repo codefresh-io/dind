@@ -220,29 +220,37 @@ func TestConcurrentUse(t *testing.T) {
 	}
 }
 
+// Without the save mutex an older snapshot can be renamed over a newer one,
+// so a worker's own use can be missing from the file after its Save returned.
 func TestConcurrentSaveKeepsLatest(t *testing.T) {
+	const workers, iterations = 8, 15
 	path := filepath.Join(t.TempDir(), "state.json")
 	l := New()
 	var wg sync.WaitGroup
-	for w := 0; w < 8; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 100; i++ {
-				l.TouchImage(fmt.Sprintf("img-%d-%d", w, i), t1.Add(time.Duration(i)*time.Second))
+	for w := range workers {
+		wg.Go(func() {
+			for i := range iterations {
+				id := fmt.Sprintf("img-%d-%d", w, i)
+				l.TouchImage(id, t1.Add(time.Duration(i)*time.Second))
 				if err := l.Save(path, t1); err != nil {
 					t.Errorf("Save: %v", err)
 					return
 				}
+				saved, _, err := Load(path, time.Now())
+				if err != nil {
+					t.Errorf("Load: %v", err)
+					return
+				}
+				if _, ok := saved.View().Images[id]; !ok {
+					t.Errorf("%s is missing from the file after its Save returned", id)
+					return
+				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
-	if err := l.Save(path, t1); err != nil {
-		t.Fatal(err)
-	}
 	if l.Dirty() {
-		t.Error("dirty after final Save")
+		t.Error("dirty after every worker's last Save")
 	}
 	got, _, err := Load(path, time.Now())
 	if err != nil {
