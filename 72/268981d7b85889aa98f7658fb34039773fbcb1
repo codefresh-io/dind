@@ -1,0 +1,26 @@
+cleaner/dind-cleaner/internal/config/config.go
+  s_a87550ddb4aa08::t_177b262c4cefcf 99,101,103
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_a87550ddb4aa08::t_1496c4c574220b 198-202,204-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "72268981d7b85889aa98f7658fb34039773fbcb1",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
