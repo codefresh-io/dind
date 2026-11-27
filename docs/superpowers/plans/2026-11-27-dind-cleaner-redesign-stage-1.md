@@ -697,7 +697,7 @@ type Candidate struct {
 	Until    time.Time // build cache only: prune records last used before this
 	All      bool      // build cache only: include shared and internal records
 }
-func (c Candidate) Key() string // "<kind>:<id>"; "build-cache" for build cache
+func (c Candidate) Key() string // "<kind>:<id>"; for build cache "build-cache:<All>:<Until as RFC3339Nano>", so skipping one batch does not skip the others
 
 func Tier1(in Input) []Candidate
 func Tier2(in Input, now time.Time) [3][]Candidate // the spec's three emergency steps, in order
@@ -1135,7 +1135,7 @@ Re-reading the snapshot on every iteration is what returns the pass to step 1 af
 
 A container is removed together with its anonymous volumes, unless one of the volumes it mounts is pinned by `KeepVolumes`. Then it is removed without its volumes, because pinned items are never evicted; any unpinned anonymous volume it leaves behind becomes an ordinary candidate.
 
-`Tick`, in this task: read the disk (on error log and return); if `!BelowMin`, leave idle and return; otherwise run a pass unless idle says wait. Outcomes: `met` leaves idle. `exhausted` enters idle, reports `NothingLeft` (the current disk stat and `policy.Protected` of the pass's last input) only on entering, and records the time and whether space was below emergency. `failed` and `stopped` change nothing. While idle a pass runs only when `Wake()` was called since the last pass, or space is below emergency and was not at the last pass, or `Config.IdleRecheckInterval` has passed since the last pass.
+`Tick`, in this task: read the disk (on error log and return); if `!BelowMin`, leave idle and return; otherwise run a pass unless idle says wait. Outcomes: `met` leaves idle. `exhausted` enters idle, reports `NothingLeft` (the current disk stat and `policy.Protected` of the pass's last input) only on entering, and records the time and whether space was below emergency. `failed` and `stopped` change nothing. While idle a pass runs only when `Wake()` was called since the last pass, or space is below emergency and was not at the last pass, or `Config.IdleRecheckInterval` has passed since the last pass. Any `Tick` that sees space at or above emergency clears the "was below emergency" memory, so a later drop below emergency counts as a new crossing.
 
 - [ ] **Step 1: Write the fakes in `fake_test.go`**
 
@@ -1222,6 +1222,14 @@ func TestIdleWakesOnEvent(t *testing.T) {
 }
 func TestIdleWakesOnceOnEmergencyCrossing(t *testing.T) {
 	// idle at free 150; at 5s free becomes 90 → the Tick at 6s takes a snapshot; Ticks at 7s..29s take none
+}
+func TestIdleWakesAgainAfterEmergencyRecovers(t *testing.T) {
+	// idle entered at free 90 (below emergency); free rises to 150 for one Tick, then falls to 90
+	// → the next Tick takes a snapshot although the recheck interval has not passed
+}
+func TestNoOpPruneDoesNotBlockOtherBuildCache(t *testing.T) {
+	// free 90; f.pruneNoop for the tier-1 batch only; record r1@-40 (before this build), record r2@+0.5 Shared (this build)
+	// Tick → calls contain a tier-1 prune (all=false) and, after it, a tier-2 prune with all=true
 }
 func TestLeavingIdleReportsAgain(t *testing.T) {
 	// idle; free rises to 300 for one Tick; free falls to 150 → len(nothingLeft) == 2
