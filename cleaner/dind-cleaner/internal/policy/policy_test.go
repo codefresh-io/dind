@@ -128,7 +128,9 @@ func TestKey(t *testing.T) {
 		{Candidate{Kind: Image, ID: "sha256:a"}, "image:sha256:a"},
 		{Candidate{Kind: Volume, ID: "v"}, "volume:v"},
 		{Candidate{Kind: Container, ID: "c"}, "container:c"},
-		{Candidate{Kind: BuildCache, Until: T0}, "build-cache"},
+		{Candidate{Kind: BuildCache, Until: T0}, "build-cache:false:2026-11-01T12:00:00Z"},
+		{Candidate{Kind: BuildCache, Until: T0.Add(time.Millisecond).In(time.FixedZone("X", 3600)), All: true},
+			"build-cache:true:2026-11-01T12:00:00.001Z"},
 	}
 	for _, tc := range cases {
 		if got := tc.c.Key(); got != tc.want {

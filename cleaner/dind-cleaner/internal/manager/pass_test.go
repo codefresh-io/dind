@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/codefresh-io/dind-cleaner/internal/config"
+	"github.com/codefresh-io/dind-cleaner/internal/docker"
 	"github.com/codefresh-io/dind-cleaner/internal/inventory"
 	"github.com/codefresh-io/dind-cleaner/internal/report"
 )
@@ -122,7 +123,7 @@ func TestPassBoundsBuildCachePrune(t *testing.T) {
 			{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},
 			{ID: "r2", Type: "regular", Size: 300, Created: at(-35), LastUsed: at(-35)},
 		}
-		f.freed["build-cache"] = 100
+		f.freed[pruneKey(docker.PruneOptions{Until: at(-10)})] = 100
 		addImage(m, f, "B", at(-10), 100)
 		return m, f, rec, clk
 	}
@@ -329,6 +330,44 @@ func TestIdleWakesOnceOnEmergencyCrossing(t *testing.T) {
 	}
 }
 
+func TestIdleWakesAgainAfterEmergencyRecovers(t *testing.T) {
+	m, f, _, clk := newIdle(t)
+	f.disk.stat.FreeBytes = 90
+	tick(m, clk, 0)
+
+	f.disk.stat.FreeBytes = 150
+	before := count(f.calls, "snapshot")
+	tick(m, clk, 1)
+	if n := count(f.calls, "snapshot") - before; n != 0 {
+		t.Fatalf("Tick at 1s took %d snapshots, want 0", n)
+	}
+
+	f.disk.stat.FreeBytes = 90
+	before = count(f.calls, "snapshot")
+	tick(m, clk, 2)
+	if n := count(f.calls, "snapshot") - before; n != 1 {
+		t.Errorf("Tick at 2s took %d snapshots, want 1", n)
+	}
+}
+
+func TestNoOpPruneDoesNotBlockOtherBuildCache(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 90
+	f.snap.BuildCache = []inventory.CacheRecord{
+		{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},
+		{ID: "r2", Type: "regular", Size: 300, Created: at(0.5), LastUsed: at(0.5), Shared: true},
+	}
+	f.pruneNoopIf = func(o docker.PruneOptions) bool { return !o.All }
+	f.freed[pruneKey(docker.PruneOptions{Until: at(1), All: true})] = 100
+
+	tick(m, clk, 0)
+
+	// tier 1 is 160 short of the target and tier 2 60 short of the emergency target; r1's 300 bytes are unshared
+	wantRemovals(t, f,
+		fmt.Sprintf("prune until=%s all=false max=140", stamp(T0)),
+		fmt.Sprintf("prune until=%s all=true max=240", stamp(at(1))))
+}
+
 func TestLeavingIdleReportsAgain(t *testing.T) {
 	m, f, rec, clk := newIdle(t)
 	tick(m, clk, 0)
@@ -377,16 +416,29 @@ func TestTickSurvivesDiskError(t *testing.T) {
 }
 
 func TestWakeAndStopFromOtherGoroutines(t *testing.T) {
-	m, _, _, clk := newIdle(t)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for range 100 {
-			m.Wake()
-		}
-		m.Stop()
+	t.Run("stop", func(t *testing.T) {
+		m, f, _, clk := newManager(t, nil)
+		f.disk.stat.FreeBytes = 150
+		addImage(m, f, "A", at(-50), 100)
+		var wg sync.WaitGroup
+		wg.Go(m.Stop)
+		wg.Wait()
+
+		tick(m, clk, 0)
+
+		wantRemovals(t, f)
 	})
-	for s := 0; s < 100; s++ {
-		tick(m, clk, s)
-	}
-	wg.Wait()
+
+	t.Run("wake", func(t *testing.T) {
+		m, f, _, clk := newIdle(t)
+		tick(m, clk, 0)
+		addImage(m, f, "A", at(-50), 10)
+		var wg sync.WaitGroup
+		wg.Go(m.Wake)
+		wg.Wait()
+
+		tick(m, clk, 1)
+
+		wantRemovals(t, f, "rm-image:A")
+	})
 }

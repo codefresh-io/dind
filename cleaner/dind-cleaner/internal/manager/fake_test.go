@@ -15,6 +15,7 @@ import (
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
 	"github.com/codefresh-io/dind-cleaner/internal/docker"
 	"github.com/codefresh-io/dind-cleaner/internal/inventory"
+	"github.com/codefresh-io/dind-cleaner/internal/policy"
 	"github.com/codefresh-io/dind-cleaner/internal/report"
 	"github.com/codefresh-io/dind-cleaner/internal/usage"
 )
@@ -35,9 +36,11 @@ type fakeDocker struct {
 	freed     map[string]int64
 	snapErr   error
 	pruneNoop bool
-	calls     []string
-	onRemove  func()
-	disk      *fakeDisk
+	// pruneNoopIf, when set, makes only the prunes it matches delete nothing.
+	pruneNoopIf func(docker.PruneOptions) bool
+	calls       []string
+	onRemove    func()
+	disk        *fakeDisk
 }
 
 var _ docker.API = (*fakeDocker)(nil)
@@ -142,8 +145,8 @@ func (f *fakeDocker) RemoveContainer(_ context.Context, id string, force, remove
 func (f *fakeDocker) PruneBuildCache(_ context.Context, o docker.PruneOptions) (int, error) {
 	call := fmt.Sprintf("prune until=%s all=%t max=%d", stamp(o.Until), o.All, o.MaxUsedBytes)
 	deleted := 0
-	err := f.remove(call, "build-cache", func() bool {
-		if f.pruneNoop {
+	err := f.remove(call, pruneKey(o), func() bool {
+		if f.pruneNoop || f.pruneNoopIf != nil && f.pruneNoopIf(o) {
 			return false
 		}
 		f.snap.BuildCache = slices.DeleteFunc(f.snap.BuildCache, func(r inventory.CacheRecord) bool {
@@ -156,6 +159,10 @@ func (f *fakeDocker) PruneBuildCache(_ context.Context, o docker.PruneOptions) (
 		return deleted > 0
 	})
 	return deleted, err
+}
+
+func pruneKey(o docker.PruneOptions) string {
+	return policy.Candidate{Kind: policy.BuildCache, Until: o.Until, All: o.All}.Key()
 }
 
 func (f *fakeDocker) PruneNetworks(context.Context) error {

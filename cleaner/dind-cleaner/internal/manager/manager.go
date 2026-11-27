@@ -39,7 +39,9 @@ type Manager struct {
 	stopped atomic.Bool
 
 	idle bool
-	// lastPass and lastBelowEmergency describe the pass that entered or renewed idle.
+	// lastPass is the pass that entered or renewed idle. lastBelowEmergency is
+	// whether space was below emergency then, cleared by any Tick that sees it
+	// recover, so each drop below emergency wakes idle once.
 	lastPass           time.Time
 	lastBelowEmergency bool
 
@@ -64,6 +66,9 @@ func (m *Manager) Tick(ctx context.Context) {
 		return
 	}
 	p := policy.Assess(stat, m.o.Thresholds)
+	if !p.BelowEmergency {
+		m.lastBelowEmergency = false
+	}
 	if !p.BelowMin {
 		m.idle = false
 		return

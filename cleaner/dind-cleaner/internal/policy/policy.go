@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ type Candidate struct {
 
 func (c Candidate) Key() string {
 	if c.Kind == BuildCache {
-		return string(BuildCache)
+		return fmt.Sprintf("%s:%t:%s", BuildCache, c.All, c.Until.UTC().Format(time.RFC3339Nano))
 	}
 	return string(c.Kind) + ":" + c.ID
 }
