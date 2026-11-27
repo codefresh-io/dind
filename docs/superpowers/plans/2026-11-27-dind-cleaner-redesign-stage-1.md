@@ -1669,7 +1669,8 @@ func TestScenarioBuildCacheInQueue(t *testing.T) { // design test 4
 	// if cl:1 was evicted, `images -a -q` in B lists none of the IDs of cl:1's layers recorded in Pod A
 }
 func TestScenarioSecondPodSeesUsageLog(t *testing.T) { // design test 5
-	// Pod A: import a-1, a-2, a-3 in that order, then `tag a-1 again:1`; fill to (min + 80 MiB) free. Stop A.
+	// Pod A: import a-1, a-2, a-3 in that order, one second apart, and check a-1's Created is earlier than a-2's;
+	//        then `tag a-1 again:1`; fill to (min + 80 MiB) free. Stop A.
 	// Pod B: import new-1..new-3. Eventually free >= min.
 	// B.Evictions()[0].ID is a-2's image ID, although a-1 was created first
 }
@@ -1683,14 +1684,16 @@ func TestScenarioBackstopStaysInert(t *testing.T) { // design test 8, with the g
 	// time.Sleep(90 * time.Second); every id is still listed; p.Evictions() is empty
 }
 func TestScenarioUnpushedImageOutlives(t *testing.T) { // design test 9
-	// One pod, SeedBusybox first.
-	// p-1, p-2: imported (40 MiB each) and PushPull-ed, so they carry a digest.
+	// One pod, SeedBusybox first. The order below is deliberate: l-1 is the least recently used item and the exited
+	// container is older than the pulled images, so a plain oldest-first queue would fail this test.
+	// l-1: ClassicBuild FROM busybox plus one 40 MiB layer, tagged, not pushed. Built first.
 	// h-1: ClassicBuild FROM busybox plus one 40 MiB layer, PushPull-ed; `run --name held <h-1 ref> true` leaves an exited container.
-	// l-1: ClassicBuild FROM busybox plus one 40 MiB layer, tagged, not pushed.
+	// p-1, p-2: imported (40 MiB each) and PushPull-ed, so they carry a digest. Created last.
 	// A filler container on volume work as in test 3, sized to end 50 MiB below emergency if nothing is evicted.
 	// Eventually: !has(p-1) && !has(p-2) && container held is gone && !has(h-1 ref)
 	// at that moment has(l-1)
-	// in the evictions, container held comes before h-1's image, and no eviction has l-1's ID
+	// in the evictions: p-1 and p-2 both come before container held, held comes before h-1's image,
+	// and no eviction has l-1's ID
 }
 ```
 
