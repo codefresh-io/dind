@@ -1,0 +1,30 @@
+cleaner/dind-cleaner/internal/daemonconfig/daemonconfig_test.go
+  s_a87550ddb4aa08::t_c0d978e29340f4 1-100
+cleaner/dind-cleaner/internal/disk/disk_test.go
+  s_a87550ddb4aa08::t_c0d978e29340f4 1-29
+cleaner/dind-cleaner/internal/daemonconfig/daemonconfig.go
+  s_a87550ddb4aa08::t_6cec879b5e0fe1 1-88
+cleaner/dind-cleaner/internal/disk/disk.go
+  s_a87550ddb4aa08::t_6cec879b5e0fe1 1-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bad26eb375e88538f5d713f2b9fce9091b1ea3a",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
