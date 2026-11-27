@@ -1,0 +1,24 @@
+docs/superpowers/plans/2026-11-27-dind-cleaner-redesign-stage-1.md
+  s_a87550ddb4aa08::t_5bc8eab60acecc 700,1138,1226-1233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0abdb1129f4cc9dd24c65063ae37b4b0dc36566b",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
