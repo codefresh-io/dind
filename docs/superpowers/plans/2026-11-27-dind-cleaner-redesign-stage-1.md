@@ -726,7 +726,7 @@ Rules the bodies must follow:
 - **Tier 2, step 1:** this build's images with no container, not pinned, with at least one digest; this build's unreferenced anonymous volumes; every cache record with `!InUse`, collapsed the same way with `All: true` and `Until` = the next image or volume's time, or `now` if none follows.
 - **Tier 2, step 2:** containers in state `exited`, oldest `Created` first.
 - **Tier 2, step 3:** this build's images with no container, not pinned, with no digest.
-- **Expired:** the tier-1 images and volumes last used before `now − maxAge`, plus one build-cache candidate with `Until = now − maxAge` when any tier-1-eligible record is that old.
+- **Expired:** the tier-1 images and volumes last used before `now − maxAge`, plus one build-cache candidate when any tier-1-eligible record is that old. Its `Until` is the earlier of `now − maxAge` and `PodStart`, so a pod that has run longer than `maxAge` never prunes this build's records.
 - **PruneBound:** `sum(Size of records with !Shared) − shortBytes`; 0 when `shortBytes <= 0` or the result is below 1.
 - **Assess:** emergency target = `Emergency + (Target − Min)`. Inodes are ignored when `!InodesActive`.
 - **Protected:** `Pinned` counts pinned images and volumes that are not in use; `ThisBuild` counts images and volumes of this build that are neither in use nor pinned; `Containers` counts all containers.
@@ -766,6 +766,7 @@ func TestExpired(t *testing.T) { // now = at(0), maxAge = 72h
 	// image A last used 80h ago, image B 10h ago, record r 100h ago
 	//   → [build-cache<now-72h>, image:A] with All == false
 	// pinned, in-use and this-build items are never returned
+	// now = T0 + 100h with one before-build record 200h old → the build-cache candidate has Until == T0, not now − 72h
 }
 
 func TestPruneBound(t *testing.T) {
@@ -916,7 +917,7 @@ type API interface {
 	ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error)
 	RemoveImage(ctx context.Context, id string) error
 	RemoveVolume(ctx context.Context, name string) error
-	RemoveContainer(ctx context.Context, id string, force bool) error
+	RemoveContainer(ctx context.Context, id string, force, removeVolumes bool) error // removeVolumes also removes the container's anonymous volumes
 	PruneBuildCache(ctx context.Context, o PruneOptions) (deleted int, err error)
 	PruneNetworks(ctx context.Context) error
 }
@@ -947,7 +948,7 @@ Docker calls, all from `github.com/moby/moby/client`:
 | `ImagesByLabel` | `ImageList(ImageListOptions{Filters: Filters{}.Add("label", label)})` |
 | `RemoveImage` | `ImageRemove(id, ImageRemoveOptions{Force: true, PruneChildren: true})` |
 | `RemoveVolume` | `VolumeRemove(name, VolumeRemoveOptions{})` |
-| `RemoveContainer` | `ContainerRemove(id, ContainerRemoveOptions{RemoveVolumes: true, Force: force})` |
+| `RemoveContainer` | `ContainerRemove(id, ContainerRemoveOptions{RemoveVolumes: removeVolumes, Force: force})` |
 | `PruneBuildCache` | `BuildCachePrune(BuildCachePruneOptions{All: o.All, MaxUsedSpace: o.MaxUsedBytes, Filters: Filters{}.Add("until", stamp(o.Until))})` → `len(Report.CachesDeleted)` |
 | `PruneNetworks` | `NetworkPrune(NetworkPruneOptions{})` |
 | `Events` | `Events(EventsListOptions{Since: stamp(since), Filters: Filters{}.Add("type", "container", "image", "volume")})` |
@@ -1120,7 +1121,8 @@ pass(ctx):
 evict(c):
   before = Disk().FreeBytes
   dry run: report the eviction with DryRun; skipped += c.Key(); return
-  image → RemoveImage; volume → RemoveVolume; container → RemoveContainer(force = false)
+  image → RemoveImage; volume → RemoveVolume
+  container → RemoveContainer(force = false, removeVolumes = !KeepVolumes.Match(the container's Volumes...))
   build cache → PruneBuildCache{Until: c.Until, All: c.All,
                 MaxUsedBytes: PruneBound(snap.BuildCache, p.ShortBytes, or p.ShortBytesEmergency in tier 2)}
   on error, or a prune that deleted nothing: log it; skipped += c.Key(); return
@@ -1130,6 +1132,8 @@ evict(c):
 ```
 
 Re-reading the snapshot on every iteration is what returns the pass to step 1 after a container removal and what excludes anything the running build has just started using.
+
+A container is removed together with its anonymous volumes, unless one of the volumes it mounts is pinned by `KeepVolumes`. Then it is removed without its volumes, because pinned items are never evicted; any unpinned anonymous volume it leaves behind becomes an ordinary candidate.
 
 `Tick`, in this task: read the disk (on error log and return); if `!BelowMin`, leave idle and return; otherwise run a pass unless idle says wait. Outcomes: `met` leaves idle. `exhausted` enters idle, reports `NothingLeft` (the current disk stat and `policy.Protected` of the pass's last input) only on entering, and records the time and whether space was below emergency. `failed` and `stopped` change nothing. While idle a pass runs only when `Wake()` was called since the last pass, or space is below emergency and was not at the last pass, or `Config.IdleRecheckInterval` has passed since the last pass.
 
@@ -1142,7 +1146,7 @@ type fakeDocker struct {
 	freed     map[string]int64 // candidate key → bytes the fake disk gains
 	snapErr   error
 	pruneNoop bool             // PruneBuildCache deletes nothing and returns 0, nil
-	calls     []string         // "snapshot", "rm-image:A", "rm-volume:V", "rm-container:E force=false",
+	calls     []string         // "snapshot", "rm-image:A", "rm-volume:V", "rm-container:E force=false" (plus " keep-volumes" when removeVolumes is false),
 	                           // "prune until=<RFC3339Nano> all=<bool> max=<n>", "prune-networks", "images-by-label:<label>"
 	onRemove  func()           // called at the start of every removal
 	disk      *fakeDisk
@@ -1193,6 +1197,11 @@ func TestTier2ContainerThenHeldImage(t *testing.T) {
 	// free 90; exited container E holding image H (digest, this build); image L (no digest, this build)
 	// E frees 10, H frees 60, L frees 100
 	// Tick → removals == ["rm-container:E force=false", "rm-image:H"]; L is still in the snapshot
+}
+func TestContainerWithPinnedVolumeKeepsVolumes(t *testing.T) {
+	// free 90; KeepVolumes {"keep-*"}; exited container E mounting volume keep-data, freeing 80
+	// Tick → removals == ["rm-container:E force=false keep-volumes"]
+	// without KeepVolumes the same setup gives ["rm-container:E force=false"]
 }
 func TestDryRunRemovesNothing(t *testing.T) {
 	// Config.DryRun; free 150; images A@-50, B@-40
@@ -1258,6 +1267,7 @@ Behaviour:
 
 - **Startup.** (1) Snapshot, then `Reconcile` with `Now()` when `meta.Found && meta.PodStart.Equal(PodStart)` (a restart in the same pod), otherwise with `PodStart − 1s`. (2) Remove containers created before `PodStart`, forced, reported as tier 0 with reason `Leftover`. (3) Delete from `StatDir`: `events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod` and every `cleaner_agent_actions_*`. (4) Run the age sweep if `Config.MaxUnusedAge > 0`. (5) Report `Started` from a fresh snapshot. A snapshot error in step 1 is returned; later errors are logged.
 - **Age sweep.** Same loop shape as a pass: re-read the snapshot before every removal, take the first `policy.Expired` candidate not yet skipped, evict it as tier 1 with reason `AgeLimit`; a build-cache candidate is pruned without a bound. It runs in `Startup` and then from `Tick` whenever `Config.AgeSweepInterval` has passed since the last one, whatever the free space.
+- **Containers and pinned volumes.** Leftover removal and shutdown follow the pass's rule: a container is removed with its anonymous volumes unless one of the volumes it mounts is pinned by `KeepVolumes`; then it is removed without volumes.
 - **State writes.** At the end of every `Tick`: if `Usage.Dirty()` and `Config.StateWriteInterval` has passed since the last attempt, `Save`. A failed save is logged and retried after the next interval.
 - **Shutdown.** Save the state; remove every container, forced; remove each image from `ImagesByLabel("io.codefresh.operationName=Exporting volume data")` that is not pinned; `PruneNetworks`; report `Finished` with the per-tier totals and current free bytes. Each step logs its error and continues. When `ctx` is done the remaining Docker steps are skipped and `Finished` is still reported. In dry run the three Docker steps only log.
 
@@ -1305,6 +1315,11 @@ func TestShutdown(t *testing.T) {
 	// removals == ["rm-container:C1 force=true", "rm-container:C2 force=true",
 	//              "images-by-label:io.codefresh.operationName=Exporting volume data", "rm-image:T", "prune-networks"]
 	// finished[0].Tiers[1] == {Count: 1, FreedBytes: 60}; finished[0].FreeBytes == the fake's
+}
+func TestContainerRemovalKeepsPinnedVolumes(t *testing.T) {
+	// KeepVolumes {"keep-*"}; container Old (created T0 − 1h) mounting keep-data
+	// Startup → removals == ["rm-container:Old force=true keep-volumes"]
+	// container C1 mounting keep-data at Shutdown → "rm-container:C1 force=true keep-volumes"
 }
 func TestShutdownStopsAtDeadline(t *testing.T) {
 	// ctx already cancelled → no removal call; the state file exists; len(finished) == 1
