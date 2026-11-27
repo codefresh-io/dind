@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/client"
 )
 
@@ -72,7 +74,7 @@ func NewEnv(t *testing.T) *Env {
 		registry: "dind-it-registry-" + suffix,
 		disk:     "dind-it-disk-" + suffix,
 	}
-	t.Cleanup(e.cleanup)
+	t.Cleanup(func() { e.cleanup(t) })
 
 	for _, img := range []string{registryImage, busyboxImage} {
 		if _, err := hostDocker(nil, "image", "inspect", img); err != nil {
@@ -87,19 +89,24 @@ func NewEnv(t *testing.T) *Env {
 	return e
 }
 
-func (e *Env) cleanup() {
+func (e *Env) cleanup(t *testing.T) {
 	e.mu.Lock()
 	pods := e.pods
 	e.mu.Unlock()
+	bestEffort := func(args ...string) {
+		if _, err := hostDocker(nil, args...); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}
 	for _, p := range pods {
 		if p.API != nil {
 			p.API.Close()
 		}
-		hostDocker(nil, "rm", "-f", "-v", p.Name)
+		bestEffort("rm", "-f", "-v", p.Name)
 	}
-	hostDocker(nil, "rm", "-f", "-v", e.registry)
-	hostDocker(nil, "network", "rm", e.network)
-	hostDocker(nil, "volume", "rm", e.disk)
+	bestEffort("rm", "-f", "-v", e.registry)
+	bestEffort("network", "rm", e.network)
+	bestEffort("volume", "rm", e.disk)
 }
 
 type PodOptions struct {
@@ -160,7 +167,7 @@ func (e *Env) StartPod(t *testing.T, o PodOptions) *Pod {
 		if err == nil {
 			return p
 		}
-		if running, _ := hostDocker(nil, "inspect", "-f", "{{.State.Running}}", p.Name); running != "true" {
+		if running, inspectErr := hostDocker(nil, "inspect", "-f", "{{.State.Running}}", p.Name); inspectErr == nil && running != "true" {
 			t.Fatalf("pod %s exited before its Docker API answered: %v\n%s", p.Name, err, p.Logs())
 		}
 		if time.Now().After(deadline) {
@@ -209,7 +216,19 @@ func (p *Pod) Stop(grace time.Duration) time.Duration {
 
 func (p *Pod) Disk() (free, total int64) {
 	p.t.Helper()
-	out := p.Exec("stat", "-f", "-c", "%a %b %S", "/var/lib/docker")
+	n := p.statfs("%a %b %S")
+	return n[0] * n[2], n[1] * n[2]
+}
+
+func (p *Pod) Reserved() int64 {
+	p.t.Helper()
+	n := p.statfs("%f %a %S")
+	return max(n[0]-n[1], 0) * n[2]
+}
+
+func (p *Pod) statfs(format string) [3]int64 {
+	p.t.Helper()
+	out := p.Exec("stat", "-f", "-c", format, "/var/lib/docker")
 	fields := strings.Fields(out)
 	if len(fields) != 3 {
 		p.t.Fatalf("pod %s: unexpected stat output %q", p.Name, out)
@@ -222,7 +241,7 @@ func (p *Pod) Disk() (free, total int64) {
 		}
 		n[i] = v
 	}
-	return n[0] * n[2], n[1] * n[2]
+	return n
 }
 
 func (p *Pod) ImportImage(ref string, mib int) string {
@@ -275,6 +294,49 @@ func (p *Pod) PushPull(ref string) string {
 	return remote
 }
 
+func (p *Pod) BuildKit(dockerfile string, args ...string) string {
+	p.t.Helper()
+	return p.build(nil, append([]string{"buildx", "build", "--builder", "default"}, args...), dockerfile)
+}
+
+func (p *Pod) ClassicBuild(dockerfile string, args ...string) string {
+	p.t.Helper()
+	return p.build([]string{"DOCKER_BUILDKIT=0"}, append([]string{"build"}, args...), dockerfile)
+}
+
+func (p *Pod) build(env, args []string, dockerfile string) string {
+	p.t.Helper()
+	contextDir := p.t.TempDir()
+	if err := os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
+		p.t.Fatalf("writing Dockerfile: %v", err)
+	}
+	iidFile := filepath.Join(p.t.TempDir(), "iid")
+	args = append(append([]string{"-H", p.host}, args...), "--iidfile", iidFile, contextDir)
+	if _, err := hostDockerEnv(env, nil, args...); err != nil {
+		p.t.Fatalf("pod %s: %v", p.Name, err)
+	}
+	id, err := os.ReadFile(iidFile)
+	if err != nil && !os.IsNotExist(err) {
+		p.t.Fatalf("reading %s: %v", iidFile, err)
+	}
+	return strings.TrimSpace(string(id))
+}
+
+func (p *Pod) BuildCache() []build.CacheRecord {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	du, err := p.API.DiskUsage(ctx, client.DiskUsageOptions{BuildCache: true, Verbose: true})
+	if err != nil {
+		p.t.Fatalf("pod %s: build cache disk usage: %v", p.Name, err)
+	}
+	return du.BuildCache.Items
+}
+
+func blobDockerfile(base string, n, mib int) string {
+	return fmt.Sprintf("FROM %s\nRUN dd if=/dev/urandom of=/blob bs=1M count=%d && echo blob-%d\n", base, mib, n)
+}
+
 func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -287,7 +349,14 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 }
 
 func hostDocker(stdin io.Reader, args ...string) (string, error) {
+	return hostDockerEnv(nil, stdin, args...)
+}
+
+func hostDockerEnv(env []string, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.Command("docker", args...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
