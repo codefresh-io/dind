@@ -1,0 +1,31 @@
+cleaner/dind-cleaner/integration/eviction_test.go
+  s_a87550ddb4aa08::t_dd168196bc2efc 326-336
+  s_a87550ddb4aa08::t_0eebc205157a96 282-284
+  s_a87550ddb4aa08::t_72d1655fb26389 189
+  s_a87550ddb4aa08::t_37b3cdf14297a3 402-404
+  s_a87550ddb4aa08::t_907acee41739ec 455-459
+  s_a87550ddb4aa08::t_57c11f2ec5d7f5 78-87
+  s_a87550ddb4aa08::t_ba6c398e3d427f 52-67,69-70
+  s_a87550ddb4aa08::t_f8c1d2955eaa30 422-425,431-438,446
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "94dd0c51855567e654219520f7a579ae13305f24",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
