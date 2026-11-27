@@ -209,6 +209,53 @@ func TestLoadOldThresholdIgnoredNote(t *testing.T) {
 	}
 }
 
+func TestLoadOldThresholdNoteFollowsTheOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"used", map[string]string{"DISK_USAGE_THRESHOLD": "0.9"}, "DISK_USAGE_THRESHOLD=0.9 used: min 10%, target 15%, emergency 5%"},
+		{"used with a target set", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"}, "DISK_USAGE_THRESHOLD=0.9 used: min 10%, target 30%, emergency 5%"},
+		{"invalid new level", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "abc"}, "DISK_USAGE_THRESHOLD=0.9 not used, CLEANER_SPACE_TARGET_FREE is invalid and the space levels fell back to defaults"},
+		{"inodes", map[string]string{"INODES_USAGE_THRESHOLD": "0.7", "CLEANER_INODES_EMERGENCY_FREE": "5GB"}, "INODES_USAGE_THRESHOLD=0.7 not used, CLEANER_INODES_EMERGENCY_FREE is invalid and the inodes levels fell back to defaults"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notes := strings.Join(Load(env(tc.env)).Notes, "\n")
+			if !strings.Contains(notes, tc.want) {
+				t.Errorf("notes %q do not contain %q", notes, tc.want)
+			}
+			if strings.Contains(tc.want, "not used") && strings.Contains(notes, "used: ") {
+				t.Errorf("notes %q say the old threshold was used", notes)
+			}
+		})
+	}
+}
+
+func TestLoadDisableCleanerAgentNote(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"turns the cleaner off", map[string]string{"DISABLE_CLEANER_AGENT": "1"},
+			"DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off as with the old cleaner; CLEANER_ENABLED=true turns it on"},
+		{"CLEAN_DOCKER set", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEAN_DOCKER": "true"},
+			"DISABLE_CLEANER_AGENT ignored, CLEAN_DOCKER is set"},
+		{"CLEANER_ENABLED set", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEANER_ENABLED": "true"},
+			"DISABLE_CLEANER_AGENT ignored, CLEANER_ENABLED is set"},
+		{"CLEANER_ENABLED unrecognized", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEANER_ENABLED": "maybe"},
+			"DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notes := strings.Join(Load(env(tc.env)).Notes, "\n")
+			if !strings.Contains(notes, tc.want) {
+				t.Errorf("notes %q do not contain %q", notes, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadDryRun(t *testing.T) {
 	values := map[string]bool{
 		"": false, "false": false, "0": false, "FALSE": false, " ": false,

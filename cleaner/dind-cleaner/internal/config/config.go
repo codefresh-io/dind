@@ -56,6 +56,10 @@ func Load(getenv func(string) string) Config {
 type loader struct {
 	getenv func(string) string
 	notes  []string
+	// oldThresholds says what was done with DISK_USAGE_THRESHOLD and
+	// INODES_USAGE_THRESHOLD, as decided where the levels are loaded.
+	oldThresholds []string
+	enabledSet    bool
 }
 
 func (l *loader) notef(format string, args ...any) {
@@ -63,8 +67,11 @@ func (l *loader) notef(format string, args ...any) {
 }
 
 func (l *loader) levels(v levelVars) Levels {
-	levels, notes := loadLevels(l.getenv, v)
+	levels, notes, old := loadLevels(l.getenv, v)
 	l.notes = append(l.notes, notes...)
+	if old != "" {
+		l.oldThresholds = append(l.oldThresholds, old)
+	}
 	return levels
 }
 
@@ -107,8 +114,10 @@ func (l *loader) enabled() bool {
 	value := l.getenv("CLEANER_ENABLED")
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "false", "0":
+		l.enabledSet = true
 		return false
 	case "true", "1":
+		l.enabledSet = true
 		return true
 	case "":
 	default:
@@ -129,33 +138,22 @@ func (l *loader) oldVariablesNote(c Config) string {
 		parts = append(parts, strings.Join(ignored, ", ")+" ignored")
 	}
 	if l.getenv("DISABLE_CLEANER_AGENT") != "" {
-		parts = append(parts, "DISABLE_CLEANER_AGENT is only a fallback for CLEANER_ENABLED")
+		parts = append(parts, l.disableCleanerAgentPart(c.Enabled))
 	}
-	parts = append(parts,
-		l.oldThresholdPart("DISK_USAGE_THRESHOLD", "CLEANER_SPACE_MIN_FREE", c.Space),
-		l.oldThresholdPart("INODES_USAGE_THRESHOLD", "CLEANER_INODES_MIN_FREE", c.Inodes))
-	var kept []string
-	for _, p := range parts {
-		if p != "" {
-			kept = append(kept, p)
-		}
-	}
-	if len(kept) == 0 {
+	parts = append(parts, l.oldThresholds...)
+	if len(parts) == 0 {
 		return ""
 	}
-	return "old variables set: " + strings.Join(kept, "; ")
+	return "old variables set: " + strings.Join(parts, "; ")
 }
 
-func (l *loader) oldThresholdPart(name, minFree string, levels Levels) string {
-	value := l.getenv(name)
-	if value == "" {
-		return ""
+func (l *loader) disableCleanerAgentPart(enabled bool) string {
+	switch {
+	case l.enabledSet:
+		return "DISABLE_CLEANER_AGENT ignored, CLEANER_ENABLED is set"
+	case enabled:
+		return "DISABLE_CLEANER_AGENT ignored, CLEAN_DOCKER is set"
+	default:
+		return "DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off as with the old cleaner; CLEANER_ENABLED=true turns it on"
 	}
-	if l.getenv(minFree) != "" {
-		return fmt.Sprintf("%s=%s ignored, %s is set", name, value, minFree)
-	}
-	if _, ok := deriveFromOldThreshold(value); !ok {
-		return fmt.Sprintf("%s=%s ignored, it is not strictly between 0 and 1", name, value)
-	}
-	return fmt.Sprintf("%s=%s used: min %s, target %s, emergency %s", name, value, levels.Min, levels.Target, levels.Emergency)
 }

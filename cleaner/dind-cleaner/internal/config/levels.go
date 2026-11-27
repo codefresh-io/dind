@@ -132,8 +132,11 @@ type levelVars struct {
 	percentOnly  bool
 }
 
-func loadLevels(getenv func(string) string, v levelVars) (Levels, []string) {
+// loadLevels returns the levels for one resource, notes about invalid values,
+// and what was done with the old threshold variable, empty when it is unset.
+func loadLevels(getenv func(string) string, v levelVars) (Levels, []string, string) {
 	vars := [3]string{v.prefix + "_MIN_FREE", v.prefix + "_TARGET_FREE", v.prefix + "_EMERGENCY_FREE"}
+	oldValue := getenv(v.oldThreshold)
 	var parsed [3]Level
 	var set [3]bool
 	for i, name := range vars {
@@ -147,22 +150,34 @@ func loadLevels(getenv func(string) string, v levelVars) (Levels, []string) {
 			if v.percentOnly {
 				want = "a percentage between 0% and 100%"
 			}
+			var old string
+			if oldValue != "" {
+				old = fmt.Sprintf("%s=%s not used, %s is invalid and the %s levels fell back to defaults", v.oldThreshold, oldValue, name, v.resource)
+			}
 			return DefaultLevels(), []string{fmt.Sprintf(
-				"%s=%q is not %s; using default %s levels", name, getenv(name), want, v.resource)}
+				"%s=%q is not %s; using default %s levels", name, getenv(name), want, v.resource)}, old
 		}
 		parsed[i], set[i] = level, true
 	}
 
 	levels := DefaultLevels()
-	if !set[0] {
-		if derived, ok := deriveFromOldThreshold(getenv(v.oldThreshold)); ok {
-			levels = derived
-		}
+	var old string
+	switch derived, ok := deriveFromOldThreshold(oldValue); {
+	case oldValue == "":
+	case set[0]:
+		old = fmt.Sprintf("%s=%s ignored, %s is set", v.oldThreshold, oldValue, vars[0])
+	case !ok:
+		old = fmt.Sprintf("%s=%s ignored, it is not strictly between 0 and 1", v.oldThreshold, oldValue)
+	default:
+		levels = derived
 	}
 	for i, target := range []*Level{&levels.Min, &levels.Target, &levels.Emergency} {
 		if set[i] {
 			*target = parsed[i]
 		}
 	}
-	return levels, nil
+	if oldValue != "" && old == "" {
+		old = fmt.Sprintf("%s=%s used: min %s, target %s, emergency %s", v.oldThreshold, oldValue, levels.Min, levels.Target, levels.Emergency)
+	}
+	return levels, nil, old
 }
