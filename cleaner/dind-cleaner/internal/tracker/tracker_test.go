@@ -180,26 +180,32 @@ func TestApplyContainerGoneFallsBackToImageName(t *testing.T) {
 	}
 }
 
-func TestApplyContainerInspectFailureIsNotMaskedByFallback(t *testing.T) {
-	r := &failingResolver{}
+func TestApplyContainerInspectFailureFallsBackToImageName(t *testing.T) {
 	e := ev("container", "start", "c1")
 	e.Image = "alpine:3.20"
 	l := usage.New()
-	if _, err := Apply(context.Background(), l, r, e); err == nil {
-		t.Fatal("expected an error")
+	if _, err := Apply(context.Background(), l, timeoutResolver{newResolver()}, e); err != nil {
+		t.Fatal(err)
+	}
+	if !l.View().Images["sha256:alp"].Equal(t0) {
+		t.Fatalf("images = %v", l.View().Images)
+	}
+
+	e.Image = "missing:1"
+	l = usage.New()
+	_, err := Apply(context.Background(), l, timeoutResolver{newResolver()}, e)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, notFound{}) {
+		t.Fatalf("err = %v, want both failures", err)
 	}
 	if len(l.View().Images) != 0 {
 		t.Fatalf("images = %v", l.View().Images)
 	}
 }
 
-type failingResolver struct{}
+type timeoutResolver struct{ *fakeResolver }
 
-func (failingResolver) ContainerImage(context.Context, string) (string, error) {
-	return "", errors.New("daemon unavailable")
-}
-func (failingResolver) ImageID(context.Context, string) (string, error) {
-	return "sha256:alp", nil
+func (timeoutResolver) ContainerImage(context.Context, string) (string, error) {
+	return "", context.DeadlineExceeded
 }
 
 type scriptedStream struct {

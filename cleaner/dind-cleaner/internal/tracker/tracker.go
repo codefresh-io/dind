@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -57,19 +58,20 @@ func Apply(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event) (wake
 	return false, nil
 }
 
-// A short-lived container can be gone before its create event is processed; the
-// image name it was created from is then the only trace left of the use.
+// A missed use lets a hot image be evicted, while a wrong touch only protects an image
+// a little longer, so any inspect failure (a container already gone, a timeout) falls
+// back to the image name the container was created from.
 func containerImageID(ctx context.Context, r Resolver, ev docker.Event) (string, error) {
 	id, err := r.ContainerImage(ctx, ev.ID)
 	if err == nil {
 		return id, nil
 	}
-	if !docker.IsNotFound(err) || ev.Image == "" {
+	if ev.Image == "" {
 		return "", fmt.Errorf("resolve image of container %s: %w", ev.ID, err)
 	}
 	id, nameErr := imageID(ctx, r, ev.Image)
 	if nameErr != nil {
-		return "", fmt.Errorf("container %s is gone and its image: %w", ev.ID, nameErr)
+		return "", fmt.Errorf("container %s: %w", ev.ID, errors.Join(err, nameErr))
 	}
 	return id, nil
 }
