@@ -5,6 +5,7 @@ GO_DIR := cleaner/dind-cleaner
 .PHONY: test image facts integration
 
 test:
+	bash -n run.sh
 	cd $(GO_DIR) && go vet ./... && go vet -tags integration ./integration/... && go test -race ./...
 
 image:
