@@ -1538,6 +1538,7 @@ cleaner_supervisor() {
   while [[ -z "${terminating}" ]]; do
     dind-cleaner run --data-root "${DOCKERD_DATA_ROOT}" --stat-dir "${DIND_VOLUME_STAT_DIR}" --pod-start "${POD_START_TS}" <&- &
     pid=$!
+    [[ -n "${terminating}" ]] && kill -TERM "${pid}" 2>/dev/null
     wait "${pid}"; rc=$?
     while kill -0 "${pid}" 2>/dev/null; do wait "${pid}"; rc=$?; done
     [[ -n "${terminating}" || ${rc} -eq 0 ]] && break
@@ -1546,18 +1547,24 @@ cleaner_supervisor() {
     wait $!
   done
 }
+
+# kill -0 would accept a reused PID, and inside a trap bash's job table can
+# still list a child that has already exited, so ask /proc instead.
+cleaner_supervisor_running() {
+  [[ -n "${CLEANER_SUPERVISOR_PID}" ]] && grep -q 'run\.sh' "/proc/${CLEANER_SUPERVISOR_PID}/cmdline" 2>/dev/null
+}
 ```
 
-The second `wait` loop matters: a trapped SIGTERM interrupts the first `wait`, and the supervisor must not return before the cleaner's shutdown routine has finished.
+The line after `pid=$!` covers a SIGTERM that arrives between the loop check and the assignment. The second `wait` loop matters: a trapped SIGTERM interrupts the first `wait`, and the supervisor must not return before the cleaner's shutdown routine has finished.
 
 In `sigterm_trap`, replace everything from `#### Saving Current Docker events` through the `find ${DOCKER_EVENTS_DIR} ...` line (lines 69-88) with:
 
 ```bash
-   if [[ -n "${CLEANER_SUPERVISOR_PID}" ]]; then
+   if cleaner_supervisor_running; then
      echo "Stopping dind-cleaner, waiting up to ${CLEANER_SHUTDOWN_TIMEOUT_SECONDS}s for its shutdown routine"
      kill -TERM "${CLEANER_SUPERVISOR_PID}" 2>/dev/null
      CNT=0
-     while kill -0 "${CLEANER_SUPERVISOR_PID}" 2>/dev/null; do
+     while cleaner_supervisor_running; do
        if (( CNT >= (CLEANER_SHUTDOWN_TIMEOUT_SECONDS + 2) * 10 )); then
          echo "dind-cleaner did not stop in time, killing it"
          pkill -9 -x dind-cleaner
