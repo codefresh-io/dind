@@ -1,0 +1,32 @@
+cleaner/dind-cleaner/integration/harness_test.go
+  s_421938196709ee::t_9992c5c806d9d6 1-27,29-30,37-62,67-83,86-130,132-324
+  s_421938196709ee::t_5a4d4129675774 35-36
+  s_421938196709ee::t_d9bbe2e5b3ab1f 31-34,63-66,84-85,131
+  s_421938196709ee::t_c5835f6053d5c8 28
+Makefile
+  s_421938196709ee::t_11825ca3c8d908 1,3-11,13-14,16-17
+  s_421938196709ee::t_fea0cafbff9ae8 2,12,15,18
+cleaner/dind-cleaner/integration/smoke_test.go
+  s_421938196709ee::t_b265710b364527 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1cd14e481c4e90ef5476fe1fc705f92d53611b0",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_421938196709ee": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c8c3017d-d176-49f0-af4e-618daae882e0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
