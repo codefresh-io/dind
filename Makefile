@@ -1,0 +1,18 @@
+IT_IMAGE ?= dind-cleaner-it:local
+IT_MKFS_IMAGE ?= dind-it-mkfs:local
+GO_DIR := cleaner/dind-cleaner
+
+.PHONY: test image facts integration
+
+test:
+	cd $(GO_DIR) && go vet ./... && go vet -tags integration ./integration/... && go test -race ./...
+
+image:
+	docker build -t $(IT_IMAGE) .
+	printf 'FROM $(IT_IMAGE)\nRUN apk add --no-cache e2fsprogs\n' | docker build -t $(IT_MKFS_IMAGE) -
+
+facts: image
+	cd $(GO_DIR) && DIND_IT_IMAGE=$(IT_IMAGE) DIND_IT_MKFS_IMAGE=$(IT_MKFS_IMAGE) go test -tags integration -count=1 -timeout 30m -v -run 'TestHarness|TestFact' ./integration/...
+
+integration: image
+	cd $(GO_DIR) && DIND_IT_IMAGE=$(IT_IMAGE) DIND_IT_MKFS_IMAGE=$(IT_MKFS_IMAGE) go test -tags integration -count=1 -timeout 60m -v ./integration/... $(ARGS)
