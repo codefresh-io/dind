@@ -11,7 +11,7 @@ Build cache, images and volumes are not cleaned on separate timers. A pipeline t
 `run.sh` calls the binary twice.
 
 1. `dind-cleaner daemon-config` runs before `dockerd`. It reads `/etc/docker/daemon.json` and writes the effective config to `/run/dind-cleaner/daemon.json`. `dockerd` starts with `--config-file` pointing at that file. If generation fails, `run.sh` logs it and `dockerd` starts with the original file. Startup is never blocked. See [BuildKit backstop](#buildkit-backstop).
-2. `dind-cleaner run` starts in the background once `dockerd` answers. If it exits with a non-zero code while the pod is not terminating, `run.sh` starts it again after `CLEANER_RESTART_INTERVAL_SECONDS`. A restarted cleaner gets the same pod start time, so it keeps the same idea of "this build".
+2. `dind-cleaner run` starts in the background once `dockerd` answers. If it exits with a non-zero code while the pod is not terminating, `run.sh` starts it again after `CLEANER_RESTART_INTERVAL_SECONDS`. A restarted cleaner gets the same pod start time, so it keeps the same idea of "this build". The cleaner takes the data root from `DOCKERD_DATA_ROOT` (default `/var/lib/docker`) and the stat directory from `DIND_VOLUME_STAT_DIR` (default `<data root>/dind-volume`); `run.sh` passes both as `--data-root` and `--stat-dir`.
 
 When `CLEANER_ENABLED` is `false`, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
 
@@ -63,7 +63,7 @@ Items with equal last-used times are ordered by Docker's creation time, oldest f
 
 ### Levels
 
-Every `CLEANER_CHECK_INTERVAL_SECONDS` the cleaner reads free space and free inodes of the data root's filesystem with `statfs`, on the same basis as `df`. Nothing else runs unless a level is crossed.
+Every `CLEANER_CHECK_INTERVAL_SECONDS` the cleaner reads free space and free inodes of the data root's filesystem with `statfs`, on the same basis as `df`. No eviction pass starts unless a level is crossed. The usage log, the state file writes and, when `CLEANER_MAX_UNUSED_AGE_HOURS` is set, the age sweep run regardless.
 
 | Level | Default | Meaning |
 |---|---|---|
@@ -71,7 +71,7 @@ Every `CLEANER_CHECK_INTERVAL_SECONDS` the cleaner reads free space and free ino
 | target free | 25% | A normal pass stops here. |
 | emergency free | 10% | Below this, with nothing older left, this build's idle cache may go. |
 
-The levels exist for bytes and for inodes. A pass starts when either is below its minimum and ends when both are at or above the target. Inode levels are skipped when the filesystem reports no inode total. If the levels are not in the order `emergency < min < target`, all three fall back to the defaults, with a log line.
+The levels exist for bytes and for inodes. A pass starts when either is below its minimum and ends when both are at or above the target. Inode levels are skipped when the filesystem reports no inode total. The fallback to defaults, described under [Configuration](#configuration), applies to each resource separately.
 
 ### Tier 1: normal
 
@@ -79,13 +79,13 @@ Tier 1 candidates are cache from before this build that nothing is using:
 
 - images with no container (in any state), not pinned;
 - volumes with no container, not pinned;
-- build cache records that are not in use and not shared with an image.
+- build cache records that are not in use, not shared with an image and not of type `internal` or `frontend`.
 
 They form one queue, ordered by last use, oldest first, regardless of kind. Unreferenced anonymous volumes from earlier builds go to the front.
 
 ### Tier 2: emergency
 
-Tier 2 opens only when free space is below the emergency level and tier 1 has no candidates left. Its target is the emergency level plus the normal margin (target minus min; 15% with the defaults). Steps run in this order, least harmful first:
+Tier 2 opens only when free space or free inodes are below their emergency level and tier 1 has no candidates left. Its target is the emergency level plus the normal margin (target minus min; 15% with the defaults). Steps run in this order, least harmful first:
 
 1. This build's idle cache that can be recreated, oldest first: images with no container that carry a registry digest (pulled, or already pushed); build cache that is not in use, now including records shared with images and internal records; unreferenced anonymous volumes.
 2. Exited containers, oldest first, with their anonymous volumes. Containers in the `created` state are never touched.
@@ -116,9 +116,9 @@ It never loops on an empty queue.
 ### Mechanics
 
 - One removal at a time. Free space is re-read after each, and the pass stops as soon as the target is met.
-- Images are removed by ID, so untagged parent layers go with them. Images with several tags are removed with force. This is safe because candidates have no containers.
-- When the oldest item in the queue is build cache, the cleaner prunes build cache older than the next image or volume in the queue. Tier 1 leaves shared and internal records. Tier 2 includes them.
-- A failed removal (conflict, in use, has children) skips that item for the rest of the pass. Every Docker call is limited by `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failure ends a pass.
+- Images are removed by ID, so untagged parent layers go with them. Every image removal is forced, which also removes images that have several tags. This is safe because candidates have no containers.
+- When the oldest item in the queue is build cache, the cleaner prunes build cache older than the next image or volume in the queue. Tier 1 leaves shared, `internal` and `frontend` records. Tier 2 includes shared and `internal` records.
+- A failed removal (conflict, in use, has children) skips that item for the rest of the pass. Every Docker call except the event stream is limited by `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failed removal ends a pass. A failed listing of Docker's contents or a failed free-space read does end it, and the next check retries.
 - The space freed per item is the change in free space around the call. It is approximate.
 
 ### Age limit
@@ -143,9 +143,9 @@ All variables are optional. Set them through the chart's `runtime.dind.env`.
 | `CLEANER_KEEP_VOLUMES` | empty | Glob patterns, comma-separated. |
 | `CLEANER_MAX_UNUSED_AGE_HOURS` | off | Whole hours, for example `72`. Off when unset or `0`. |
 
-A size such as `5GB` means 5 × 2^30 bytes. A percentage must be greater than 0 and less than 100. A value that cannot be read, or levels that are not in the order `emergency < min < target`, fall back to the defaults with a log line.
+A size such as `5GB` means 5 × 2^30 bytes. A percentage must be greater than 0 and less than 100. If a level cannot be read, all three levels of that resource (space or inodes) fall back to the defaults with a log line. So do levels that do not satisfy `0 < emergency < min < target < total`. Levels derived from `DISK_USAGE_THRESHOLD` are not used in these cases.
 
-`CLEANER_DRY_RUN` is on for any non-empty value other than `false` or `0`.
+`CLEANER_ENABLED` accepts `true`, `1`, `false` and `0`, ignoring case and surrounding spaces. Any other non-empty value is logged and the old variables decide (see below). `CLEANER_DRY_RUN` ignores case and surrounding spaces, and is on for any non-empty value other than `false` or `0`.
 
 ### Timing
 
@@ -211,7 +211,7 @@ With this rule BuildKit removes build cache only if free space, as `df` shows it
 
 ## Reading the log
 
-The cleaner logs to stdout, one line per event. Each line also starts with `time=` and ends with `component=dind-cleaner`; the examples below leave them out. `last_used` is in UTC.
+The cleaner logs to stdout, one line per event. Each line starts with `time=` and `level=`, and carries `component=dind-cleaner` right after `msg`. The examples below leave out `time=` and `component=`. `last_used` is in UTC.
 
 Start summary, once at startup:
 
@@ -237,7 +237,7 @@ End summary, at shutdown:
 level=INFO msg="cleaner finished" tier0_evictions=0 tier0_freed_bytes_approx=0 tier1_evictions=2 tier1_freed_bytes_approx=300 tier2_evictions=0 tier2_freed_bytes_approx=0 free_bytes=500
 ```
 
-`kind` is `image`, `volume`, `build-cache` or `container`. `tags` appears for images that have them. `last_used` is the item's last use in the usage log.
+`kind` is `image`, `volume`, `build-cache` or `container`. `tags` appears for images that have them. `last_used` is the item's last use in the usage log. For a container it is the creation time. For build cache it is the oldest record in the batch, and `id` reads `until <RFC3339 time>`: the batch is every record last used before that time.
 
 `tier` is the stage of eviction:
 
