@@ -112,8 +112,9 @@ func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate,
 	return policy.Candidate{}, false
 }
 
-// evict removes c and reports it. A failed removal only skips c for the rest
-// of the pass; the returned error means free space could not be read.
+// evict removes c and reports it, and skips c for the rest of the pass either
+// way, so an object Docker reports removed but keeps listing cannot make the
+// pass spin. The returned error means free space could not be read.
 func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
 	before, err := m.d.Disk()
 	if err != nil {
@@ -129,15 +130,14 @@ func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reaso
 		FreeBefore: before.FreeBytes,
 		FreeAfter:  before.FreeBytes,
 	}
+	skipped[c.Key()] = true
 	if m.o.Config.DryRun {
 		e.DryRun = true
 		m.d.Reporter.Evicted(e)
-		skipped[c.Key()] = true
 		return nil
 	}
 	if err := m.remove(ctx, c, tier, snap, p); err != nil {
 		m.d.Logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
-		skipped[c.Key()] = true
 		return nil
 	}
 	if after, err := m.d.Disk(); err != nil {

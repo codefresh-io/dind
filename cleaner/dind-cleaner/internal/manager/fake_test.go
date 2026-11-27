@@ -38,6 +38,8 @@ type fakeDocker struct {
 	pruneNoop bool
 	// pruneNoopIf, when set, makes only the prunes it matches delete nothing.
 	pruneNoopIf func(docker.PruneOptions) bool
+	// stillListed names the objects whose removal succeeds but that stay listed.
+	stillListed map[string]bool
 	calls       []string
 	onRemove    func()
 	disk        *fakeDisk
@@ -118,6 +120,9 @@ func (f *fakeDocker) remove(call, key string, del func() bool) error {
 	}
 	if err := f.fail[key]; err != nil {
 		return err
+	}
+	if f.stillListed[key] {
+		return nil
 	}
 	if del() {
 		f.disk.stat.FreeBytes += f.freed[key]

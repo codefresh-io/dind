@@ -94,6 +94,44 @@ func TestPassSkipsFailedRemoval(t *testing.T) {
 	}
 }
 
+func TestPassEndsWhenARemovedObjectStaysListed(t *testing.T) {
+	for _, tc := range []struct {
+		name, key string
+		want      []string
+	}{
+		{"tier 1 image", "image:A", []string{"rm-image:A", "rm-image:B"}},
+		{"tier 2 container", "container:E", []string{"rm-container:E force=false", "rm-image:L"}},
+		{"tier 2 image", "image:H", []string{"rm-container:E force=false", "rm-image:H", "rm-image:L"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, f, _, clk := newManager(t, nil)
+			if strings.HasPrefix(tc.name, "tier 1") {
+				f.disk.stat.FreeBytes = 150
+				addImage(m, f, "A", at(-50), 30)
+				addImage(m, f, "B", at(-40), 200)
+			} else {
+				f.disk.stat.FreeBytes = 90
+				f.snap.Containers = []inventory.Container{{ID: "E", ImageID: "H", State: "exited", Created: at(0.5)}}
+				f.freed["container:E"] = 10
+				addImage(m, f, "H", at(0.5), 20, "registry.example/h@sha256:1")
+				addImage(m, f, "L", at(0.5), 300)
+			}
+			f.stillListed = map[string]bool{tc.key: true}
+			// stops a pass that would otherwise never end, so a regression fails instead of hanging
+			attempts := 0
+			f.onRemove = func() {
+				if attempts++; attempts > 10 {
+					m.Stop()
+				}
+			}
+
+			tick(m, clk, 0)
+
+			wantRemovals(t, f, tc.want...)
+		})
+	}
+}
+
 func TestIdleAfterFailedRemovals(t *testing.T) {
 	m, f, rec, clk := newManager(t, nil)
 	f.disk.stat.FreeBytes = 150
