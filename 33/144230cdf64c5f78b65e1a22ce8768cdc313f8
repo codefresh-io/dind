@@ -1,0 +1,41 @@
+cleaner/dind-cleaner/integration/facts_test.go
+  s_421938196709ee::t_c6d20ace6dbf01 1-44,46-63,65-67,69-86,88-91,93-95,97-116,118-120,122-124,126-129,131-133,135-137,139-141,143-145,147-151,153-155,157-348,350-351,354,356-371,373-374,376,380-388,391-536
+  s_a87550ddb4aa08::t_c1e45a1b487a6d 349,352-353,355,379,389-390
+  s_421938196709ee::t_df50bd634f17ee 45,64,68,87,92,96,117,121,125,130,134,138,142,146,152,156,372,375,377-378
+cleaner/dind-cleaner/integration/harness_test.go
+  s_a87550ddb4aa08::t_c1e45a1b487a6d 219-231,244
+  s_421938196709ee::t_887978d3819340 16,24,297-339,352-355,357-359
+  s_421938196709ee::t_23e56126f3808f 170
+  s_421938196709ee::t_8b104d570c1083 77,92,96-100,105,107-109
+cleaner/dind-cleaner/go.mod
+  s_a87550ddb4aa08::t_ee0e41eb26fc63 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "33144230cdf64c5f78b65e1a22ce8768cdc313f8",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_421938196709ee": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c8c3017d-d176-49f0-af4e-618daae882e0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    },
+    "s_a87550ddb4aa08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c920fdb-adc7-42e0-b31b-2d94913903b2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
