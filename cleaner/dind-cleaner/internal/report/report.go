@@ -49,8 +49,9 @@ type Totals struct {
 }
 
 type EndSummary struct {
-	Tiers     map[int]Totals
-	FreeBytes int64
+	Tiers                                  map[int]Totals
+	ContainersRemoved, ExportImagesRemoved int
+	FreeBytes                              int64
 }
 
 type Reporter interface {
@@ -122,7 +123,7 @@ func (r *logReporter) NothingLeft(n NothingLeft) {
 }
 
 func (r *logReporter) Finished(s EndSummary) {
-	attrs := make([]slog.Attr, 0, 7)
+	attrs := make([]slog.Attr, 0, 9)
 	for tier := 0; tier <= 2; tier++ {
 		t := s.Tiers[tier]
 		prefix := "tier" + string(rune('0'+tier))
@@ -131,6 +132,10 @@ func (r *logReporter) Finished(s EndSummary) {
 			slog.Int64(prefix+"_freed_bytes_approx", t.FreedBytes),
 		)
 	}
-	attrs = append(attrs, slog.Int64("free_bytes", s.FreeBytes))
+	attrs = append(attrs,
+		slog.Int("shutdown_containers_removed", s.ContainersRemoved),
+		slog.Int("shutdown_export_images_removed", s.ExportImagesRemoved),
+		slog.Int64("free_bytes", s.FreeBytes),
+	)
 	r.l.LogAttrs(context.Background(), slog.LevelInfo, "cleaner finished", attrs...)
 }

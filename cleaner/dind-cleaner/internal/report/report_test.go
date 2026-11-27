@@ -53,8 +53,8 @@ func TestLines(t *testing.T) {
 			r.NothingLeft(NothingLeft{Disk: disk.Stat{FreeBytes: 150}, ImagesInUse: 1, VolumesInUse: 2, BuildCacheInUse: 3, Containers: 4, Pinned: 5, ThisBuild: 6})
 		}, "level=INFO msg=\"nothing left to evict\" free_bytes=150 images_in_use=1 volumes_in_use=2 build_cache_in_use=3 containers=4 pinned=5 this_build=6\n"},
 		{"finished", func(r Reporter) {
-			r.Finished(EndSummary{Tiers: map[int]Totals{1: {Count: 2, FreedBytes: 300}}, FreeBytes: 500})
-		}, "level=INFO msg=\"cleaner finished\" tier0_evictions=0 tier0_freed_bytes_approx=0 tier1_evictions=2 tier1_freed_bytes_approx=300 tier2_evictions=0 tier2_freed_bytes_approx=0 free_bytes=500\n"},
+			r.Finished(EndSummary{Tiers: map[int]Totals{1: {Count: 2, FreedBytes: 300}}, ContainersRemoved: 4, ExportImagesRemoved: 1, FreeBytes: 500})
+		}, "level=INFO msg=\"cleaner finished\" tier0_evictions=0 tier0_freed_bytes_approx=0 tier1_evictions=2 tier1_freed_bytes_approx=300 tier2_evictions=0 tier2_freed_bytes_approx=0 shutdown_containers_removed=4 shutdown_export_images_removed=1 free_bytes=500\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

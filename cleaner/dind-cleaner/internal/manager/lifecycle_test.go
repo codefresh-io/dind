@@ -340,6 +340,26 @@ func TestShutdown(t *testing.T) {
 	if got.FreeBytes != f.disk.stat.FreeBytes {
 		t.Errorf("finished[0].FreeBytes = %d, want %d", got.FreeBytes, f.disk.stat.FreeBytes)
 	}
+	if got.ContainersRemoved != 2 || got.ExportImagesRemoved != 1 {
+		t.Errorf("finished[0] removed %d containers and %d export images, want 2 and 1", got.ContainersRemoved, got.ExportImagesRemoved)
+	}
+}
+
+func TestShutdownCountsOnlySuccessfulRemovals(t *testing.T) {
+	m, f, rec := lifecycleShutdownSetup(t, nil)
+	f.snap.Containers = append(f.snap.Containers, inventory.Container{ID: "C2", ImageID: "sha256:c2", State: "exited", Created: at(0.5)})
+	f.snap.Images = append(f.snap.Images, inventory.Image{ID: "T2", Labels: map[string]string{"io.codefresh.operationName": "Exporting volume data"}})
+	f.fail["container:C1"] = errors.New("conflict")
+	f.fail["image:T2"] = errors.New("conflict")
+
+	m.Shutdown(context.Background())
+
+	if len(rec.finished) != 1 {
+		t.Fatalf("finished reported %d times, want 1", len(rec.finished))
+	}
+	if got := rec.finished[0]; got.ContainersRemoved != 1 || got.ExportImagesRemoved != 1 {
+		t.Errorf("finished[0] removed %d containers and %d export images, want 1 and 1", got.ContainersRemoved, got.ExportImagesRemoved)
+	}
 }
 
 func TestContainerRemovalKeepsPinnedVolumes(t *testing.T) {
@@ -401,6 +421,9 @@ func TestShutdownDryRun(t *testing.T) {
 		t.Errorf("removals = %q, want none", got)
 	}
 	if len(rec.finished) != 1 {
-		t.Errorf("finished reported %d times, want 1", len(rec.finished))
+		t.Fatalf("finished reported %d times, want 1", len(rec.finished))
+	}
+	if got := rec.finished[0]; got.ContainersRemoved != 0 || got.ExportImagesRemoved != 0 {
+		t.Errorf("dry run reports %d containers and %d export images removed, want 0", got.ContainersRemoved, got.ExportImagesRemoved)
 	}
 }
