@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,13 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 	}
 	if len(c1.Volumes) != 2 || !contains(c1.Volumes, "named1") || !contains(c1.Volumes, anon1) {
 		t.Errorf("container c1 volumes = %v, want [named1 %s]", c1.Volumes, anon1)
+	}
+	listed, err := ad.Containers(ctx)
+	if err != nil {
+		t.Fatalf("Containers: %v", err)
+	}
+	if lc := containerByID(t, inventory.Snapshot{Containers: listed}, c1ID); lc.State != c1.State || !slices.Equal(lc.Volumes, c1.Volumes) {
+		t.Errorf("Containers lists c1 as %+v, want it as in the snapshot, %+v", lc, c1)
 	}
 
 	if len(snap.BuildCache) == 0 {

@@ -14,6 +14,7 @@ import (
 
 type API interface {
 	Snapshot(ctx context.Context) (inventory.Snapshot, error)
+	Containers(ctx context.Context) ([]inventory.Container, error)
 	ContainerImage(ctx context.Context, containerID string) (string, error)
 	ImageID(ctx context.Context, ref string) (string, error)
 	ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error)
@@ -83,14 +84,8 @@ func (c *Client) Snapshot(ctx context.Context) (inventory.Snapshot, error) {
 		snap.Volumes = append(snap.Volumes, toVolume(v))
 	}
 
-	callCtx, cancel = c.call(ctx)
-	containers, err := c.api.ContainerList(callCtx, client.ContainerListOptions{All: true})
-	cancel()
-	if err != nil {
+	if snap.Containers, err = c.Containers(ctx); err != nil {
 		return inventory.Snapshot{}, err
-	}
-	for _, s := range containers.Items {
-		snap.Containers = append(snap.Containers, toContainer(s))
 	}
 
 	callCtx, cancel = c.call(ctx)
@@ -103,6 +98,21 @@ func (c *Client) Snapshot(ctx context.Context) (inventory.Snapshot, error) {
 		snap.BuildCache = append(snap.BuildCache, toCacheRecord(r))
 	}
 	return snap, nil
+}
+
+// Containers lists every container, in any state.
+func (c *Client) Containers(ctx context.Context) ([]inventory.Container, error) {
+	ctx, cancel := c.call(ctx)
+	defer cancel()
+	res, err := c.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	var out []inventory.Container
+	for _, s := range res.Items {
+		out = append(out, toContainer(s))
+	}
+	return out, nil
 }
 
 func (c *Client) ContainerImage(ctx context.Context, containerID string) (string, error) {

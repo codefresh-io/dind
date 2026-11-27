@@ -324,6 +324,9 @@ func TestShutdown(t *testing.T) {
 	if !stateBeforeRemoval {
 		t.Error("state file not written before the first removal")
 	}
+	if first := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "rm-") }); first < 0 || !slices.Equal(f.calls[:first], []string{"containers"}) {
+		t.Errorf("calls = %q, want only the container listing before the first removal", f.calls)
+	}
 	wantRemovals(t, f,
 		"rm-container:C1 force=true", "rm-container:C2 force=true",
 		"images-by-label:"+exportingLabel, "rm-image:T", "prune-networks")

@@ -168,7 +168,7 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 		return m.d.Docker.RemoveVolume(ctx, c.ID)
 	case policy.Container:
 		// Tier 0 is leftovers from an unclean shutdown, which may still run.
-		return m.removeContainer(ctx, snap, c.ID, tier == 0)
+		return m.removeContainer(ctx, c.ID, containerVolumes(snap, c.ID), tier == 0)
 	case policy.BuildCache:
 		if c.Until.IsZero() {
 			return errors.New("build-cache candidate has no until bound")
@@ -193,10 +193,10 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 	return fmt.Errorf("unknown candidate kind %q", c.Kind)
 }
 
-func (m *Manager) removeContainer(ctx context.Context, snap inventory.Snapshot, id string, force bool) error {
+func (m *Manager) removeContainer(ctx context.Context, id string, volumes []string, force bool) error {
 	// Pinned volumes are never evicted, so a container mounting one keeps
 	// all its volumes; its unpinned anonymous ones become candidates later.
-	removeVolumes := !m.o.Config.KeepVolumes.Match(containerVolumes(snap, id)...)
+	removeVolumes := !m.o.Config.KeepVolumes.Match(volumes...)
 	return m.d.Docker.RemoveContainer(ctx, id, force, removeVolumes)
 }
 

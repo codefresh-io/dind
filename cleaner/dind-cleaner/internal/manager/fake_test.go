@@ -70,6 +70,14 @@ func (f *fakeDocker) Snapshot(context.Context) (inventory.Snapshot, error) {
 	}, nil
 }
 
+func (f *fakeDocker) Containers(context.Context) ([]inventory.Container, error) {
+	f.calls = append(f.calls, "containers")
+	if f.snapErr != nil {
+		return nil, f.snapErr
+	}
+	return slices.Clone(f.snap.Containers), nil
+}
+
 func (f *fakeDocker) ContainerImage(_ context.Context, id string) (string, error) {
 	for _, c := range f.snap.Containers {
 		if c.ID == id {

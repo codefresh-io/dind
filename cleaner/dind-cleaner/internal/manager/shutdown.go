@@ -29,13 +29,16 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	m.d.Reporter.Finished(report.EndSummary{Tiers: maps.Clone(m.totals), FreeBytes: stat.FreeBytes})
 }
 
+// removeAllContainers lists only containers: shutdown has a hard deadline,
+// and the full snapshot would put the image, volume and build-cache listings
+// before the first removal.
 func (m *Manager) removeAllContainers(ctx context.Context) {
-	snap, err := m.d.Docker.Snapshot(ctx)
+	containers, err := m.d.Docker.Containers(ctx)
 	if err != nil {
 		m.d.Logger.Error("cannot list containers", "error", err)
 		return
 	}
-	for _, c := range snap.Containers {
+	for _, c := range containers {
 		if ctx.Err() != nil {
 			return
 		}
@@ -43,7 +46,7 @@ func (m *Manager) removeAllContainers(ctx context.Context) {
 			m.d.Logger.Info("would remove container", "id", c.ID)
 			continue
 		}
-		if err := m.removeContainer(ctx, snap, c.ID, true); err != nil {
+		if err := m.removeContainer(ctx, c.ID, c.Volumes, true); err != nil {
 			m.d.Logger.Warn("cannot remove container", "id", c.ID, "error", err)
 		}
 	}

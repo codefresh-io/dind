@@ -20,7 +20,7 @@ import (
 func removals(f *fakeDocker) []string {
 	var out []string
 	for _, c := range f.calls {
-		if c != "snapshot" {
+		if c != "snapshot" && c != "containers" {
 			out = append(out, c)
 		}
 	}
