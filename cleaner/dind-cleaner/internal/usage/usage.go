@@ -17,6 +17,7 @@ import (
 const stateVersion = 1
 
 type Log struct {
+	saveMu  sync.Mutex
 	mu      sync.Mutex
 	images  map[string]time.Time
 	volumes map[string]time.Time
@@ -71,6 +72,8 @@ func Load(path string, now time.Time) (*Log, Meta, error) {
 }
 
 func (l *Log) Save(path string, podStart time.Time) error {
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
 	l.mu.Lock()
 	data, err := json.Marshal(stateFile{
 		Version:  stateVersion,
@@ -87,7 +90,7 @@ func (l *Log) Save(path string, podStart time.Time) error {
 		return err
 	}
 	l.mu.Lock()
-	l.saved = max(l.saved, generation)
+	l.saved = generation
 	l.mu.Unlock()
 	return nil
 }

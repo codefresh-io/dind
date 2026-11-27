@@ -213,3 +213,36 @@ func TestConcurrentUse(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentSaveKeepsLatest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	l := New()
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				l.TouchImage(fmt.Sprintf("img-%d-%d", w, i), t1.Add(time.Duration(i)*time.Second))
+				if err := l.Save(path, t1); err != nil {
+					t.Errorf("Save: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := l.Save(path, t1); err != nil {
+		t.Fatal(err)
+	}
+	if l.Dirty() {
+		t.Error("dirty after final Save")
+	}
+	got, _, err := Load(path, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.View(), l.View()) {
+		t.Errorf("file view has %d images, memory has %d", len(got.View().Images), len(l.View().Images))
+	}
+}
