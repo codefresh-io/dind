@@ -1,0 +1,24 @@
+cleaner/dind-cleaner/integration/facts_test.go
+  s_34dae121d84554::t_e8995593e3c458 542-585
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1acb103cc9ab089f0954e50807fec1f0c8f853f",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
