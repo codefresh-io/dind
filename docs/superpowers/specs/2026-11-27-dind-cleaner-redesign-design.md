@@ -72,7 +72,7 @@ This design replaces the cleaner with a single space manager for the data root. 
 ### Life in the pod
 
 1. Before `dockerd`: `dind-cleaner daemon-config` produces the effective config (see BuildKit backstop). `run.sh` starts `dockerd` with `--config-file` pointing at it. If generation fails, `run.sh` logs it and uses the original config. It never blocks startup.
-2. Once `dockerd` answers: `run.sh` starts `dind-cleaner run` in the background and, if it exits while the pod is not terminating, restarts it after `CLEANER_RESTART_INTERVAL_SECONDS`. `run.sh` passes the pod start time (it already takes a timestamp at start) so a restarted cleaner keeps the same notion of "this build".
+2. Once `dockerd` answers: `run.sh` starts `dind-cleaner run` in the background and, if it exits while the pod is not terminating, restarts it after `CLEANER_RESTART_INTERVAL_SECONDS`. `run.sh` passes the pod start time (it already takes a timestamp at start) so a restarted cleaner keeps the same notion of "this build". The pod start is required: `dind-cleaner run` without a valid `--pod-start` is a usage error (exit code 2) and starts nothing, so a manual run cannot take "now" as the pod start and remove every container as a leftover. A disabled cleaner still exits 0 whatever the flag.
 3. On SIGTERM: `run.sh` signals the cleaner, waits for its shutdown routine up to the shutdown timeout, then stops the monitor and `dockerd` as today.
 
 ### Usage log
@@ -86,12 +86,18 @@ The cleaner keeps a small state file on the volume, `${DIND_VOLUME_STAT_DIR}/cle
 
 | Docker event | Effect |
 |---|---|
-| container `create`, `start` | The container's image is used. The image ID comes from inspecting the container, not from resolving the name. |
+| container `create`, `start` | The container's image is used. The image ID comes from inspecting the container, not from resolving the name. If the inspection fails (the container is already gone, a timeout), the image name in the event is resolved instead: a wrong touch only protects an image a little longer, while a missed one lets a hot image be evicted. |
 | image `pull`, `tag`, `load`, `import`, `push`, `save` | That image is used. |
 | volume `create`, `mount`, `unmount` | That volume is used. |
 | image `delete`, volume `destroy` | The entry is dropped. |
 
-The cleaner subscribes to the event stream as soon as it starts, filtered to containers, images and volumes. On error it waits `CLEANER_EVENTS_RETRY_INTERVAL_SECONDS` and reconnects from the last event time.
+**Catch-up before any removal.** Every use since the pod start is replayed before the first removal. As soon as it starts, the cleaner asks Docker for the events from the pod start to the time of the request, in one bounded request that Docker ends by itself and that the Docker call timeout bounds. The request is not filtered by type, so the cleaner can tell whether Docker's buffer was full. A failed or timed-out replay is logged and retried every `CLEANER_EVENTS_RETRY_INTERVAL_SECONDS` until it succeeds. The startup routine, and so the startup age sweep and every pass, waits for it.
+
+After the replay the cleaner follows the live stream from the end of the replay, filtered to containers, images and volumes. The stream keeps running while the startup routine runs. On error it waits `CLEANER_EVENTS_RETRY_INTERVAL_SECONDS` and reconnects from the last event time. A reconnect later in the pod's life holds nothing up.
+
+**The 256-event window.** Docker keeps only its last 256 events, of every type, so a restarted cleaner can replay at most those. Uses newer than the last state write that have already left the buffer are lost, and the items concerned may be treated as cache from before this build. The cleaner detects it: when a replay returns 256 events or more and its oldest event is newer than what the log already covers (the last write of a state file this pod wrote, otherwise the pod start), it logs one warning carrying both times. The state file is written every `CLEANER_STATE_WRITE_INTERVAL_SECONDS`, so the window is small.
+
+**Known limit: BuildKit `FROM` base images.** An image that is used only as the `FROM` base of a BuildKit build causes no image event and no container event during the build (the fact tests show it on Docker 29.9.3). Its last use stays where it was, so it ages as unused and can be evicted while in regular use. Evicting it does not break the build: after the image is removed by ID with force, as the cleaner does, the same build still succeeds, and the image is not listed again afterwards. In the test the base was still served by its registry; the cost is fetching it again. A mitigation is a follow-up.
 
 **Reconciling with reality** happens at startup and before each eviction pass:
 
@@ -118,9 +124,11 @@ Three levels, each for bytes and for inodes:
 | `targetFree` | 25% | A normal pass stops here. |
 | `emergencyFree` | 10% | Below this, with nothing older left, this build's idle cache may go. |
 
-Byte levels accept a percentage of the filesystem or an absolute size. Inode levels are percentages and are skipped when the filesystem reports no inode total. Invalid combinations (not `emergency < min < target`) fall back to defaults with a log line.
+Byte levels accept a percentage of the filesystem or an absolute size with a unit suffix, such as `5GB`. A bare number such as `20` is invalid: read as bytes, three levels with their percent signs forgotten would turn the cleaner off without a word. Inode levels are percentages and are skipped when the filesystem reports no inode total. Invalid combinations (not `emergency < min < target`) fall back to defaults with a log line.
 
 On `local` the same levels apply to the node's disk. The cleaner can only free its own cache, so it may run out of candidates without reaching the target; it then idles as described below.
+
+On `local`, when other volumes bring the node below `emergencyFree`, every pod on the node enters tier 2 and removes its own build's idle cache, exited containers and unpushed images, although that cannot bring the node's free space back. A build can lose an image it was about to push because of a neighbour. Stage 1 keeps this; the size budget for `local` stays a follow-up.
 
 ### Eviction
 
@@ -151,9 +159,9 @@ The order follows harm. Losing a pulled image costs a re-pull. Losing an exited 
 **Mechanics:**
 
 - One removal at a time. Free space is re-read after each, and the pass stops as soon as the target is met.
-- Images are removed by ID, letting Docker prune untagged parents, so classic-builder layer chains go with their leaf. Images with several tags need a forced removal; that is safe because candidates have no containers.
+- Images are removed by ID, letting Docker prune untagged parents, so classic-builder layer chains go with their leaf. Images with several tags need a forced removal; that is safe because candidates have no containers. The one window is a container created from the image between the listing and the removal: the forced removal takes its image. This is kept as designed.
 - Build cache enters the queue by record age. When the oldest item is build cache, the cleaner prunes build cache older than the next image or volume in the queue (or older than the pod start in tier 1, if none), using the prune API's `until` filter. Tier 1 prunes without `all`, so shared and internal records stay; tier 2 uses `all`.
-- A failed removal (conflict, in use, has children) skips that item for the pass. Every Docker call has a timeout, `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failure ends the pass.
+- Each candidate is tried at most once per pass, so an object that Docker reports removed but keeps listing cannot make a pass spin. A failed removal (conflict, in use, has children) therefore skips that item for the pass. Every Docker call has a timeout, `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failure ends the pass.
 - Space freed per item is the change in free space around the call. It is approximate and logged as such.
 - In dry-run mode the cleaner logs what it would remove and removes nothing.
 
@@ -163,11 +171,13 @@ The order follows harm. Losing a pulled image costs a re-pull. Losing an exited 
 
 `*` matches any run of characters, including `/`. Matching is case-sensitive and uses the reference exactly as Docker lists it, for example `alpine:3.20`, not `docker.io/library/alpine:3.20`.
 
+A container is removed with its anonymous volumes unless a volume it mounts is pinned; then it is removed without its volumes, and its unpinned anonymous volumes become candidates later.
+
 There are no built-in pins. The engine's own images are used in every build and stay recent without help, which makes `preserved-images` unnecessary.
 
 ### Optional age limit
 
-`CLEANER_MAX_UNUSED_AGE_HOURS` is off by default. When set, a sweep at startup and then every `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` (hourly by default) removes tier-1 candidates unused for longer than this, whatever the free space. It exists mainly for `local`, where "keep until space is needed" would otherwise let each volume grow until the whole node is short.
+`CLEANER_MAX_UNUSED_AGE_HOURS` is off by default. When set, a sweep at startup and then every `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` (hourly by default) removes tier-1 candidates unused for longer than this, whatever the free space. Its build-cache prune is bounded by the earlier of the age cutoff and the pod start, so it never reaches this build's cache. It exists mainly for `local`, where "keep until space is needed" would otherwise let each volume grow until the whole node is short.
 
 ### BuildKit backstop
 
@@ -184,12 +194,14 @@ With that rule BuildKit removes only as much build cache as needed, and only if 
 
 ### Startup routine
 
-1. Load state and reconcile.
-2. Remove leftovers from an unclean previous shutdown: containers created before the pod start, with their anonymous volumes.
-3. Delete the old cleaner's files in the stat directory: `events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod`, `cleaner_agent_actions_*`. The files `run.sh` owns (`created`, `last_used`, `pods`) are left alone.
-4. Run the age sweep, if configured.
-5. Log the start summary: free space, number of images, volumes and build-cache records, build-cache size, and the age of the state file.
-6. Enter the loop. If the volume is already below `minFree`, the first pass runs at once through the same code. It does not delay `dockerd` or the engine; oldest cache goes first, and anything the new build touches becomes protected as it is touched.
+1. Load state.
+2. Wait for the replay of the events since the pod start (see Usage log). If the pod is terminated while waiting, only the shutdown routine runs.
+3. Reconcile.
+4. Remove leftovers from an unclean previous shutdown: containers created before the pod start, with their anonymous volumes.
+5. Delete the old cleaner's files in the stat directory: `events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod`, `cleaner_agent_actions_*`. The files `run.sh` owns (`created`, `last_used`, `pods`) are left alone.
+6. Run the age sweep, if configured.
+7. Log the start summary: free space, the resolved levels, number of images, volumes and build-cache records, build-cache size, and the age of the state file.
+8. Enter the loop. If the volume is already below `minFree`, the first pass runs at once through the same code. It does not delay `dockerd` or the engine; oldest cache goes first, and anything the new build touches becomes protected as it is touched.
 
 ### Shutdown routine
 
@@ -200,7 +212,9 @@ On SIGTERM the cleaner:
 3. removes all containers, forced, with their anonymous volumes;
 4. removes images labelled `io.codefresh.operationName=Exporting volume data`, as the old cleaner did, since they are temporary by definition;
 5. prunes unused networks;
-6. logs the end summary: evictions and approximate space freed per tier, free space now.
+6. logs the end summary: evictions and approximate space freed per tier, the number of containers and "Exporting volume data" images it removed, free space now.
+
+It lists only containers before removing them, not the full inventory, so nothing slow stands between SIGTERM and the first removal.
 
 It works to a deadline (`CLEANER_SHUTDOWN_TIMEOUT_SECONDS`, 20 seconds by default) and exits when it expires, whatever is left. It does not run an eviction pass: the loop has kept headroom all along, and an interrupted pass is finished by the next pod's startup.
 
@@ -212,7 +226,7 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 |---|---|---|
 | `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
 | `CLEANER_DRY_RUN` | `false` | Log intended removals only. |
-| `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size, for example `5GB`. |
+| `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size with a unit, for example `5GB`. A bare number is invalid. |
 | `CLEANER_SPACE_TARGET_FREE` | `25%` | |
 | `CLEANER_SPACE_EMERGENCY_FREE` | `10%` | |
 | `CLEANER_INODES_MIN_FREE` | `20%` | Percentage only. |
@@ -222,7 +236,7 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 | `CLEANER_KEEP_VOLUMES` | empty | Glob patterns, comma-separated. |
 | `CLEANER_MAX_UNUSED_AGE_HOURS` | off | Whole hours, for example `72`. Off when unset or `0`. |
 
-**Timing.** No interval or timeout is hard-coded.
+**Timing.** No interval or timeout is hard-coded, with two exceptions in `run.sh` that are an open decision: the `+ 2` second margin on the wait for the cleaner's shutdown and the 0.1-second poll in that wait. The user will decide later whether they become variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -272,7 +286,8 @@ Each eviction line carries: kind, ID or name (with tags for images), last-used t
   6. SIGTERM completes inside the shutdown timeout;
   7. dry-run removes nothing;
   8. with free space above the backstop level, BuildKit's own GC removes no build cache;
-  9. in tier 2, an image built in this build and not pushed outlives pulled images and exited containers, and an image held by an exited container is freed once that container is removed.
+  9. in tier 2, an image built in this build and not pushed outlives pulled images and exited containers, and an image held by an exited container is freed once that container is removed;
+  10. the startup age sweep sees the uses made in the pod before the cleaner started: a named volume old in the state file but mounted in this pod survives it.
 - The repository has no test workflow today. Stage 1 adds one that runs the unit tests on every pull request.
 - In stage 1 the integration tests are run locally with one command. They must pass before the stage-1 release, because they are what confirms the Docker behaviour this design took from reading source.
 - Stage 2 adds a CI job that runs the integration tests automatically.
@@ -282,6 +297,8 @@ Each eviction line carries: kind, ID or name (with tags for images), last-used t
 Checked in the `master` sources of moby, buildkit and docker/cli, not in the exact Docker 29.x release the image pins. The integration tests are what confirms them for the shipped version.
 
 - The daemon keeps only the last 256 events in memory, so usage must come from the live stream.
+- An events request with both `since` and `until` returns the stored events in that range, of every type, and then ends by itself.
+- A BuildKit build emits no image or container event for an image it uses only as its `FROM` base (added after the whole-branch review and confirmed by a fact test).
 - Container events carry the image name; volumes emit `mount` and `unmount` events.
 - An image's `Created` is its build date, taken from the image config. The classic image store records no pull date; `Metadata.LastTagTime` is set only by tagging.
 - On the classic image store an image gains a registry digest (`RepoDigests`) when it is pulled or pushed, and has none when only built or loaded. This may not hold on the containerd image store, where tier 2 would need another way to tell unpushed images apart.
@@ -298,6 +315,7 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - **Stage 2:** metrics and traces behind the reporting interface, including replacements for the removed metrics; and a CI job that runs the integration tests automatically.
 - **Rootless branch:** port once this lands. The design assumes nothing that needs root; the data root comes from `DOCKERD_DATA_ROOT`.
 - **Possible later:** a size budget for `local`; headroom learned from past builds.
+- **BuildKit `FROM` base images:** a way to see their use, which emits no Docker event (see the known limit under Usage log).
 
 ## Left to the builder
 
@@ -323,3 +341,12 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 ## Changes after approval
 
 - 2026-11-28: the backstop's `minFreeSpace` adds the filesystem's root reserve. The fact tests on Docker 29.9.3 showed BuildKit counts the reserve as free, so the rule as first written would act only at about 0% free as `df` shows it. Decided by the user. The other facts tested (event stream, registry digests, prune `until`, bounded prune) held.
+- 2026-11-28: every use since the pod start is replayed before the first removal. The startup routine waits for that catch-up, which retries until it succeeds; the live stream follows from the end of the replay. The whole-branch review found the tracker started after the startup routine, so the startup age sweep could remove a named volume the running build had mounted. Decided by the user.
+- 2026-11-28: a restarted cleaner can replay at most Docker's last 256 events; uses newer than the last state write that have already left the buffer are lost, and the cleaner warns when it detects that. Decided by the user.
+- 2026-11-28: on `local`, when other volumes bring the node below the emergency level, every pod on it enters tier 2 and removes its own build's idle cache, exited containers and unpushed images. Stage 1 keeps this; the size budget for `local` stays a follow-up. Decided by the user.
+- 2026-11-28: an image used only as a BuildKit `FROM` base emits no image or container event, so it ages as unused; after its forced removal the same build still succeeds. Recorded as a known limit, confirmed by a fact test; a mitigation is a follow-up. Decided by the user.
+- 2026-11-28: an absolute size level needs a unit suffix; a bare number is invalid and takes the invalid-value path. The whole-branch review found that `20`, `25` and `10` without percent signs were read as bytes and turned the cleaner off silently. The start summary now carries the resolved levels. Fixed after the review.
+- 2026-11-28: `--pod-start` is required on `dind-cleaner run`; without it the cleaner took "now", and a manual run would have removed every container as a leftover. Decided by the user.
+- 2026-11-28: the window of the forced image removal is named: a container created from the image between the listing and the removal loses its image. Kept as designed. Decided by the user.
+- 2026-11-28: decisions made during the build are recorded in the body: the age sweep's build-cache bound is capped at the pod start; a container is removed with its anonymous volumes unless a volume it mounts is pinned; the tracker falls back to the image name when inspecting the container fails. Also from the whole-branch review: each candidate is tried at most once per pass, the shutdown lists only containers before its removals, and the end summary counts the containers and "Exporting volume data" images it removed.
+- 2026-11-28: open decision: the `+ 2` second margin and the 0.1-second poll in `run.sh` are hard-coded. The user will decide later whether they become variables.
