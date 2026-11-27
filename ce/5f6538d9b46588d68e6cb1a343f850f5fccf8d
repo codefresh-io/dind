@@ -1,0 +1,27 @@
+cleaner/README.md
+  s_34dae121d84554::t_d41c98403c2727 57
+  s_34dae121d84554::t_d10de6f02acde7 14,29,33,42,51-54,58,117,125,127,142-144,152,225-233,251,254-255,291
+  s_34dae121d84554::t_3be6b4f4a3fc24 46
+  s_34dae121d84554::t_e73bf690c3de4d 292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce5f6538d9b46588d68e6cb1a343f850f5fccf8d",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
