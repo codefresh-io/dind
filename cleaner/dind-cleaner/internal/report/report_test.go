@@ -1,0 +1,64 @@
+package report
+
+import (
+	"bytes"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/codefresh-io/dind-cleaner/internal/disk"
+)
+
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}
+
+func capture(f func(Reporter)) string {
+	var buf bytes.Buffer
+	f(NewLog(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: dropTime}))))
+	return buf.String()
+}
+
+func TestLines(t *testing.T) {
+	lastUsed := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	eviction := Eviction{Kind: "image", ID: "sha256:abc", Tags: []string{"a:1", "b:2"},
+		LastUsed: lastUsed, Tier: 1, Reason: BelowMinFree,
+		FreedBytes: 1048576, FreeBefore: 100, FreeAfter: 1048676}
+	dry := eviction
+	dry.DryRun = true
+	untagged := Eviction{Kind: "volume", ID: "cache-go", LastUsed: lastUsed, Tier: 2, Reason: AgeLimit,
+		FreedBytes: 5, FreeBefore: 6, FreeAfter: 11}
+
+	tests := []struct {
+		name string
+		call func(Reporter)
+		want string
+	}{
+		{"evicted", func(r Reporter) { r.Evicted(eviction) },
+			"level=INFO msg=evicted kind=image id=sha256:abc tags=a:1,b:2 last_used=2026-11-27T10:00:00Z tier=1 reason=below-min-free freed_bytes_approx=1048576 free_before_bytes=100 free_after_bytes=1048676\n"},
+		{"would evict", func(r Reporter) { r.Evicted(dry) },
+			"level=INFO msg=\"would evict\" kind=image id=sha256:abc tags=a:1,b:2 last_used=2026-11-27T10:00:00Z tier=1 reason=below-min-free freed_bytes_approx=1048576 free_before_bytes=100 free_after_bytes=1048676\n"},
+		{"evicted without tags", func(r Reporter) { r.Evicted(untagged) },
+			"level=INFO msg=evicted kind=volume id=cache-go last_used=2026-11-27T10:00:00Z tier=2 reason=age-limit freed_bytes_approx=5 free_before_bytes=6 free_after_bytes=11\n"},
+		{"started", func(r Reporter) {
+			r.Started(StartSummary{Disk: disk.Stat{TotalBytes: 1000, FreeBytes: 400, TotalInodes: 50, FreeInodes: 20},
+				Images: 3, Volumes: 2, BuildCacheRecords: 7, BuildCacheBytes: 123, StateFound: true, StateAge: 90 * time.Second})
+		}, "level=INFO msg=\"cleaner started\" free_bytes=400 total_bytes=1000 free_inodes=20 total_inodes=50 images=3 volumes=2 build_cache_records=7 build_cache_bytes=123 state_found=true state_age_seconds=90\n"},
+		{"nothing left", func(r Reporter) {
+			r.NothingLeft(NothingLeft{Disk: disk.Stat{FreeBytes: 150}, ImagesInUse: 1, VolumesInUse: 2, BuildCacheInUse: 3, Containers: 4, Pinned: 5, ThisBuild: 6})
+		}, "level=INFO msg=\"nothing left to evict\" free_bytes=150 images_in_use=1 volumes_in_use=2 build_cache_in_use=3 containers=4 pinned=5 this_build=6\n"},
+		{"finished", func(r Reporter) {
+			r.Finished(EndSummary{Tiers: map[int]Totals{1: {Count: 2, FreedBytes: 300}}, FreeBytes: 500})
+		}, "level=INFO msg=\"cleaner finished\" tier0_evictions=0 tier0_freed_bytes_approx=0 tier1_evictions=2 tier1_freed_bytes_approx=300 tier2_evictions=0 tier2_freed_bytes_approx=0 free_bytes=500\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := capture(tt.call); got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
