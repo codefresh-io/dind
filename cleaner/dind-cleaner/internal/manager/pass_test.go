@@ -194,6 +194,31 @@ func TestPassBoundsBuildCachePrune(t *testing.T) {
 	})
 }
 
+func TestPassPrunesTheSameBatchAgainWhenABoundedPruneFallsShort(t *testing.T) {
+	m, f, rec, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	f.snap.BuildCache = []inventory.CacheRecord{
+		{ID: "r1", Type: "regular", Size: 100, Created: at(-40), LastUsed: at(-40)},
+		{ID: "r2", Type: "regular", Size: 100, Created: at(-35), LastUsed: at(-35)},
+		{ID: "r3", Type: "regular", Size: 100, Created: at(-30), LastUsed: at(-30)},
+	}
+	// each prune frees less than the 100 bytes the first one was bounded for
+	f.freed[pruneKey(docker.PruneOptions{Until: at(-10)})] = 60
+	addImage(m, f, "B", at(-10), 100)
+
+	tick(m, clk, 0)
+
+	wantRemovals(t, f,
+		fmt.Sprintf("prune until=%s all=false max=200", stamp(at(-10))),
+		fmt.Sprintf("prune until=%s all=false max=160", stamp(at(-10))))
+	if f.disk.stat.FreeBytes < 250 {
+		t.Errorf("free = %d, want the target 250 met", f.disk.stat.FreeBytes)
+	}
+	if len(rec.evicted) != 2 || rec.evicted[0].Kind != "build-cache" || rec.evicted[1].Kind != "build-cache" {
+		t.Errorf("evicted = %+v, want two build-cache evictions and image B kept", rec.evicted)
+	}
+}
+
 func TestTier2UnlocksOnlyBelowEmergency(t *testing.T) {
 	m, f, rec, clk := newManager(t, nil)
 	addImage(m, f, "P", at(0.5), 80, "registry.example/p@sha256:1")

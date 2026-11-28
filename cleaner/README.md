@@ -124,7 +124,7 @@ It never loops on an empty queue.
 - One removal at a time. Free space is re-read after each, and the pass stops as soon as the target is met.
 - Images are removed by ID, so untagged parent layers go with them. Every image removal is forced, which also removes images that have several tags. This is safe because candidates have no containers. The one exception is a container created from the image between the listing and the removal: it loses its image.
 - When the oldest item in the queue is build cache, the cleaner prunes build cache older than the next image or volume in the queue. Tier 1 leaves shared, `internal` and `frontend` records. Tier 2 includes shared and `internal` records.
-- Each item is tried at most once per pass. A failed removal (conflict, in use, has children) skips that item for the rest of the pass. Every Docker call except the event stream is limited by `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failed removal ends a pass. A failed listing of Docker's contents or a failed free-space read does end it, and the next check retries.
+- An image, volume or container is tried at most once per pass. A build-cache batch whose prune deleted records stays in the queue, so the pass can prune it again before newer items when a bounded prune falls just short of the target. A failed removal (conflict, in use, has children) skips that item for the rest of the pass. Every Docker call except the event stream is limited by `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failed removal ends a pass. A failed listing of Docker's contents or a failed free-space read does end it, and the next check retries.
 - The space freed per item is the change in free space around the call. It is approximate.
 
 ### Age limit

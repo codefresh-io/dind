@@ -162,13 +162,29 @@ func (f *fakeDocker) PruneBuildCache(_ context.Context, o docker.PruneOptions) (
 		if f.pruneNoop || f.pruneNoopIf != nil && f.pruneNoopIf(o) {
 			return false
 		}
-		f.snap.BuildCache = slices.DeleteFunc(f.snap.BuildCache, func(r inventory.CacheRecord) bool {
-			if r.LastUsed.Before(o.Until) {
-				deleted++
-				return true
+		// Like BuildKit, a bounded prune deletes the oldest records only until
+		// the unshared total is within MaxUsedBytes.
+		var unshared int64
+		for _, r := range f.snap.BuildCache {
+			if !r.Shared {
+				unshared += r.Size
 			}
-			return false
+		}
+		byAge := slices.SortedFunc(slices.Values(f.snap.BuildCache), func(a, b inventory.CacheRecord) int {
+			return a.LastUsed.Compare(b.LastUsed)
 		})
+		gone := map[string]bool{}
+		for _, r := range byAge {
+			if !r.LastUsed.Before(o.Until) || o.MaxUsedBytes > 0 && unshared <= o.MaxUsedBytes {
+				continue
+			}
+			gone[r.ID] = true
+			if !r.Shared {
+				unshared -= r.Size
+			}
+		}
+		f.snap.BuildCache = slices.DeleteFunc(f.snap.BuildCache, func(r inventory.CacheRecord) bool { return gone[r.ID] })
+		deleted = len(gone)
 		return deleted > 0
 	})
 	return deleted, err
