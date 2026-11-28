@@ -1,0 +1,32 @@
+cleaner/dind-cleaner/internal/manager/pass.go
+  s_34dae121d84554::t_5eeb906ba31079 115-121,137-139,143,148
+cleaner/README.md
+  s_34dae121d84554::t_8ed05aa04cf589 127
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_34dae121d84554::t_8ed05aa04cf589 164,351
+cleaner/dind-cleaner/internal/manager/fake_test.go
+  s_34dae121d84554::t_ca487a97c3d145 165-170,172-174,176-187
+cleaner/dind-cleaner/internal/manager/pass_test.go
+  s_34dae121d84554::t_ca487a97c3d145 197-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "404d86b4137931cbebbcdcd9b7f4c46493b18981",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
