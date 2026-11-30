@@ -115,11 +115,11 @@ Anything last used at or after the pod start time.
 
 When space is still below the level and nothing is left to evict, the cleaner logs once that nothing more can be evicted and then idles. It looks again when:
 
-- a container dies or is removed (which may free an image or volume);
+- a container dies or is removed (which may free an image or volume), but not sooner than `CLEANER_WAKE_RECHECK_INTERVAL_SECONDS` after the last pass, because a build can end containers every second;
 - free space or free inodes drop below the emergency level, which may unlock tier 2;
 - `CLEANER_IDLE_RECHECK_INTERVAL_SECONDS` have passed.
 
-It never loops on an empty queue.
+Both intervals count from the end of the last pass. It never loops on an empty queue.
 
 ### Mechanics
 
@@ -163,6 +163,7 @@ No interval or timeout is hard-coded. All of them are whole seconds and must be 
 |---|---|---|
 | `CLEANER_CHECK_INTERVAL_SECONDS` | `1` | How often free space and free inodes are read. |
 | `CLEANER_IDLE_RECHECK_INTERVAL_SECONDS` | `30` | How often candidates are re-read while nothing is left to evict. |
+| `CLEANER_WAKE_RECHECK_INTERVAL_SECONDS` | `5` | The shortest gap between two passes that container exits trigger while nothing is left to evict. |
 | `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` | `3600` | How often the age sweep runs. Used only when `CLEANER_MAX_UNUSED_AGE_HOURS` is set. |
 | `CLEANER_STATE_WRITE_INTERVAL_SECONDS` | `10` | The shortest gap between two writes of the state file. |
 | `CLEANER_EVENTS_RETRY_INTERVAL_SECONDS` | `1` | The wait before reconnecting a broken event stream. |
@@ -280,7 +281,7 @@ level=INFO msg="cleaner finished" tier0_evictions=0 tier0_freed_bytes_approx=0 t
 
 With `CLEANER_DRY_RUN` on, the cleaner changes nothing except its own state file:
 
-- An eviction is logged as `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue.
+- An eviction is logged as `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue, from one listing of Docker's objects.
 - `daemon-config` writes no effective `daemon.json`, so `dockerd` runs with the mounted file and Docker's default build cache garbage collection. The log shows the section a real run would add, and only that section, because the rest of `daemon.json` may hold credentials:
 
   ```

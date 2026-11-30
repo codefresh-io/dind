@@ -61,6 +61,7 @@ func TestLoadTimings(t *testing.T) {
 	}{
 		{"CLEANER_CHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.CheckInterval }, time.Second},
 		{"CLEANER_IDLE_RECHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.IdleRecheckInterval }, 30 * time.Second},
+		{"CLEANER_WAKE_RECHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.WakeRecheckInterval }, 5 * time.Second},
 		{"CLEANER_AGE_SWEEP_INTERVAL_SECONDS", func(c Config) time.Duration { return c.AgeSweepInterval }, 3600 * time.Second},
 		{"CLEANER_STATE_WRITE_INTERVAL_SECONDS", func(c Config) time.Duration { return c.StateWriteInterval }, 10 * time.Second},
 		{"CLEANER_EVENTS_RETRY_INTERVAL_SECONDS", func(c Config) time.Duration { return c.EventsRetryInterval }, time.Second},

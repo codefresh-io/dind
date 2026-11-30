@@ -38,9 +38,10 @@ type Manager struct {
 	woken atomic.Bool
 
 	idle bool
-	// lastPass is the pass that entered or renewed idle. lastBelowEmergency is
-	// whether space was below emergency then, cleared by any Tick that sees it
-	// recover, so each drop below emergency wakes idle once.
+	// lastPass is when the pass that entered or renewed idle ended.
+	// lastBelowEmergency is whether space was below emergency then, cleared by
+	// any Tick that sees it recover, so each drop below emergency wakes idle
+	// once.
 	lastPass           time.Time
 	lastBelowEmergency bool
 
@@ -76,8 +77,7 @@ func (m *Manager) Tick(ctx context.Context) {
 		m.idle = false
 		return
 	}
-	now := m.d.Now()
-	if m.idle && !m.recheckDue(p, now) {
+	if m.idle && !m.recheckDue(p) {
 		return
 	}
 
@@ -91,7 +91,7 @@ func (m *Manager) Tick(ctx context.Context) {
 			m.d.Reporter.NothingLeft(nothingLeft(res.stat, policy.Protected(res.input)))
 		}
 		m.idle = true
-		m.lastPass = now
+		m.lastPass = m.d.Now()
 		m.lastBelowEmergency = res.pressure.BelowEmergency
 	case failed, stopped:
 		if woken {
@@ -120,10 +120,15 @@ func (m *Manager) saveState() {
 	}
 }
 
-func (m *Manager) recheckDue(p policy.Pressure, now time.Time) bool {
-	return m.woken.Load() ||
-		(p.BelowEmergency && !m.lastBelowEmergency) ||
-		now.Sub(m.lastPass) >= m.o.Config.IdleRecheckInterval
+// recheckDue reports whether idle ends for one pass. A container that died
+// or was removed may have freed an image or volume, but a build can end
+// containers every second, so those wakes are spaced by
+// Config.WakeRecheckInterval.
+func (m *Manager) recheckDue(p policy.Pressure) bool {
+	sinceLastPass := m.d.Now().Sub(m.lastPass)
+	return (p.BelowEmergency && !m.lastBelowEmergency) ||
+		sinceLastPass >= m.o.Config.IdleRecheckInterval ||
+		(m.woken.Load() && sinceLastPass >= m.o.Config.WakeRecheckInterval)
 }
 
 func nothingLeft(stat disk.Stat, n policy.Counts) report.NothingLeft {

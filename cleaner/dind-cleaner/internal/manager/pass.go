@@ -37,6 +37,7 @@ type passResult struct {
 func (m *Manager) pass(ctx context.Context) passResult {
 	skipped := map[string]bool{}
 	tier2 := false
+	var snap *inventory.Snapshot
 	// Tier 2's build-cache batch prunes up to this time and its key includes
 	// it, so one reading for the whole pass keeps a skipped batch skipped.
 	start := m.d.Now()
@@ -58,14 +59,12 @@ func (m *Manager) pass(ctx context.Context) passResult {
 			res.outcome = met
 			return res
 		}
-		snap, err := m.d.Docker.Snapshot(ctx)
-		if err != nil {
+		if snap, err = m.snapshot(ctx, snap); err != nil {
 			m.d.Logger.Error("cannot list Docker objects", "error", err)
 			res.outcome = failed
 			return res
 		}
-		m.d.Usage.Reconcile(snap, m.d.Now())
-		in := m.input(snap)
+		in := m.input(*snap)
 		res.input = in
 
 		c, ok := first(policy.Tier1(in), skipped)
@@ -85,12 +84,27 @@ func (m *Manager) pass(ctx context.Context) passResult {
 			}
 			tier, reason = 2, report.Emergency
 		}
-		if err := m.evict(ctx, c, tier, reason, snap, p, skipped); err != nil {
+		if err := m.evict(ctx, c, tier, reason, *snap, p, skipped); err != nil {
 			m.d.Logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
 		}
 	}
+}
+
+// snapshot returns a new listing of Docker's objects, reconciled with the
+// usage log. Dry run removes nothing, so there the listing a pass or sweep
+// already has still holds its whole queue, and current is returned as it is.
+func (m *Manager) snapshot(ctx context.Context, current *inventory.Snapshot) (*inventory.Snapshot, error) {
+	if current != nil && m.o.Config.DryRun {
+		return current, nil
+	}
+	snap, err := m.d.Docker.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.d.Usage.Reconcile(snap, m.d.Now())
+	return &snap, nil
 }
 
 func (m *Manager) input(snap inventory.Snapshot) policy.Input {

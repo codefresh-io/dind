@@ -241,6 +241,26 @@ func TestAgeSweep(t *testing.T) {
 		}
 	})
 
+	t.Run("dry run lists the queue from one snapshot", func(t *testing.T) {
+		m, f, rec, clk := newManager(t, func(o *Options) {
+			sweeping(o)
+			o.Config.DryRun = true
+		})
+		f.disk.stat.FreeBytes = 900
+		addImage(m, f, "A", T0.Add(-90*time.Hour), 10)
+		addImage(m, f, "B", T0.Add(-80*time.Hour), 10)
+
+		m.sweep(context.Background(), clk.now())
+
+		wantRemovals(t, f)
+		if len(rec.evicted) != 2 || !rec.evicted[0].DryRun || !rec.evicted[1].DryRun {
+			t.Errorf("evicted = %+v, want A and B as dry runs", rec.evicted)
+		}
+		if n := count(f.calls, "snapshot"); n != 1 {
+			t.Errorf("the dry-run sweep took %d snapshots, want 1", n)
+		}
+	})
+
 	t.Run("termination", func(t *testing.T) {
 		m, f, _, _ := newManager(t, sweeping)
 		f.disk.stat.FreeBytes = 900

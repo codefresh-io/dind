@@ -316,6 +316,9 @@ func TestDryRunRemovesNothing(t *testing.T) {
 	if len(rec.nothingLeft) != 1 {
 		t.Errorf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
 	}
+	if n := count(f.calls, "snapshot"); n != 1 {
+		t.Errorf("the dry-run pass took %d snapshots, want 1 for the whole queue", n)
+	}
 
 	for s := 1; s < 30; s++ {
 		tick(m, clk, s)
@@ -394,6 +397,55 @@ func TestIdleWakesOnEvent(t *testing.T) {
 	tick(m, clk, 6)
 
 	wantRemovals(t, f, "rm-image:A")
+}
+
+func TestWakesAreSpacedByTheWakeRecheckInterval(t *testing.T) {
+	m, f, _, clk := newManager(t, func(o *Options) { o.Config.WakeRecheckInterval = 5 * time.Second })
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "U", at(0.5), 80)
+	f.snap.Containers = []inventory.Container{{ID: "R", ImageID: "U", State: "running", Created: at(0.5)}}
+
+	var snapshotsAt []int
+	for s := 0; s < 12; s++ {
+		before := count(f.calls, "snapshot")
+		m.Wake()
+		tick(m, clk, s)
+		for range count(f.calls, "snapshot") - before {
+			snapshotsAt = append(snapshotsAt, s)
+		}
+	}
+
+	if want := []int{0, 5, 10}; !slices.Equal(snapshotsAt, want) {
+		t.Errorf("with a wake before every tick, snapshots at seconds %v, want %v", snapshotsAt, want)
+	}
+}
+
+func TestEmergencyCrossingIsNotSpaced(t *testing.T) {
+	m, f, _, clk := newManager(t, func(o *Options) { o.Config.WakeRecheckInterval = 5 * time.Second })
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "U", at(0.5), 80)
+	f.snap.Containers = []inventory.Container{{ID: "R", ImageID: "U", State: "running", Created: at(0.5)}}
+	tick(m, clk, 0)
+	addImage(m, f, "H", at(0.5), 100, "registry.example/h@sha256:1")
+	f.disk.stat.FreeBytes = 90
+
+	tick(m, clk, 1)
+
+	wantRemovals(t, f, "rm-image:H")
+}
+
+func TestALongPassIsNotDueAgainAtOnce(t *testing.T) {
+	m, f, _, clk := newIdle(t)
+	// Every clock reading is 12s after the last, so the pass takes longer
+	// than the 30s idle recheck interval.
+	clk.step = 12 * time.Second
+
+	m.Tick(context.Background())
+	m.Tick(context.Background())
+
+	if n := count(f.calls, "snapshot"); n != 1 {
+		t.Errorf("%d passes, want 1: the interval counts from the end of the pass", n)
+	}
 }
 
 func TestIdleWakesOnceOnEmergencyCrossing(t *testing.T) {

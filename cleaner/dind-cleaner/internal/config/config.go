@@ -14,7 +14,7 @@ type Config struct {
 	Space, Inodes           Levels
 	KeepImages, KeepVolumes Patterns
 	MaxUnusedAge            time.Duration
-	CheckInterval, IdleRecheckInterval, AgeSweepInterval, StateWriteInterval,
+	CheckInterval, IdleRecheckInterval, WakeRecheckInterval, AgeSweepInterval, StateWriteInterval,
 	EventsRetryInterval, DockerTimeout, ShutdownTimeout time.Duration
 	Notes []string
 }
@@ -37,6 +37,7 @@ func Load(getenv func(string) string) Config {
 		MaxUnusedAge:        l.maxUnusedAge(),
 		CheckInterval:       l.seconds("CLEANER_CHECK_INTERVAL_SECONDS", 1),
 		IdleRecheckInterval: l.seconds("CLEANER_IDLE_RECHECK_INTERVAL_SECONDS", 30),
+		WakeRecheckInterval: l.seconds("CLEANER_WAKE_RECHECK_INTERVAL_SECONDS", 5),
 		AgeSweepInterval:    l.seconds("CLEANER_AGE_SWEEP_INTERVAL_SECONDS", 3600),
 		StateWriteInterval:  l.seconds("CLEANER_STATE_WRITE_INTERVAL_SECONDS", 10),
 		EventsRetryInterval: l.seconds("CLEANER_EVENTS_RETRY_INTERVAL_SECONDS", 1),
