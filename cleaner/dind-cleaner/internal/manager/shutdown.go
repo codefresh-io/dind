@@ -13,48 +13,48 @@ const exportImagesLabel = "io.codefresh.operationName=Exporting volume data"
 // Shutdown writes the state file, removes what the pod's builds left running
 // or temporary, and reports the end summary. ctx carries the deadline: once
 // it is done the remaining Docker steps are skipped.
-func (m *Manager) Shutdown(ctx context.Context) {
-	m.saveState()
+func (manager *Manager) Shutdown(ctx context.Context) {
+	manager.saveState()
 	var sum report.EndSummary
 	for _, step := range []func(context.Context){
-		func(ctx context.Context) { sum.ContainersRemoved = m.removeAllContainers(ctx) },
-		func(ctx context.Context) { sum.ExportImagesRemoved = m.removeExportImages(ctx) },
-		m.pruneNetworks,
+		func(ctx context.Context) { sum.ContainersRemoved = manager.removeAllContainers(ctx) },
+		func(ctx context.Context) { sum.ExportImagesRemoved = manager.removeExportImages(ctx) },
+		manager.pruneNetworks,
 	} {
 		if ctx.Err() != nil {
-			m.d.Logger.Warn("shutdown deadline reached; skipping the remaining steps", "error", ctx.Err())
+			manager.logger.Warn("shutdown deadline reached; skipping the remaining steps", "error", ctx.Err())
 			break
 		}
 		step(ctx)
 	}
-	stat, err := m.d.Disk()
+	stat, err := manager.readDisk()
 	if err != nil {
-		m.d.Logger.Error("cannot read free space", "error", err)
+		manager.logger.Error("cannot read free space", "error", err)
 	}
-	sum.Tiers = maps.Clone(m.totals)
+	sum.Tiers = maps.Clone(manager.totals)
 	sum.FreeBytes = stat.FreeBytes
-	m.d.Reporter.Finished(sum)
+	manager.reporter.Finished(sum)
 }
 
 // removeAllContainers lists only containers: shutdown has a hard deadline,
 // and the full snapshot would put the image, volume and build-cache listings
 // before the first removal.
-func (m *Manager) removeAllContainers(ctx context.Context) (removed int) {
-	containers, err := m.d.Docker.Containers(ctx)
+func (manager *Manager) removeAllContainers(ctx context.Context) (removed int) {
+	containers, err := manager.docker.Containers(ctx)
 	if err != nil {
-		m.d.Logger.Error("cannot list containers", "error", err)
+		manager.logger.Error("cannot list containers", "error", err)
 		return 0
 	}
 	for _, c := range containers {
 		if ctx.Err() != nil {
 			return removed
 		}
-		if m.o.Config.DryRun {
-			m.d.Logger.Info("would remove container", "id", c.ID)
+		if manager.config.DryRun {
+			manager.logger.Info("would remove container", "id", c.ID)
 			continue
 		}
-		if err := m.removeContainer(ctx, c.ID, c.Volumes, true); err != nil {
-			m.d.Logger.Warn("cannot remove container", "id", c.ID, "error", err)
+		if err := manager.removeContainer(ctx, c.ID, c.Volumes, true); err != nil {
+			manager.logger.Warn("cannot remove container", "id", c.ID, "error", err)
 			continue
 		}
 		removed++
@@ -62,25 +62,25 @@ func (m *Manager) removeAllContainers(ctx context.Context) (removed int) {
 	return removed
 }
 
-func (m *Manager) removeExportImages(ctx context.Context) (removed int) {
-	images, err := m.d.Docker.ImagesByLabel(ctx, exportImagesLabel)
+func (manager *Manager) removeExportImages(ctx context.Context) (removed int) {
+	images, err := manager.docker.ImagesByLabel(ctx, exportImagesLabel)
 	if err != nil {
-		m.d.Logger.Error("cannot list images", "label", exportImagesLabel, "error", err)
+		manager.logger.Error("cannot list images", "label", exportImagesLabel, "error", err)
 		return 0
 	}
 	for _, img := range images {
 		if ctx.Err() != nil {
 			return removed
 		}
-		if m.o.Config.KeepImages.Match(slices.Concat(img.Tags, img.Digests)...) {
+		if manager.config.KeepImages.Match(slices.Concat(img.Tags, img.Digests)...) {
 			continue
 		}
-		if m.o.Config.DryRun {
-			m.d.Logger.Info("would remove image", "id", img.ID, "label", exportImagesLabel)
+		if manager.config.DryRun {
+			manager.logger.Info("would remove image", "id", img.ID, "label", exportImagesLabel)
 			continue
 		}
-		if err := m.d.Docker.RemoveImage(ctx, img.ID); err != nil {
-			m.d.Logger.Warn("cannot remove image", "id", img.ID, "error", err)
+		if err := manager.docker.RemoveImage(ctx, img.ID); err != nil {
+			manager.logger.Warn("cannot remove image", "id", img.ID, "error", err)
 			continue
 		}
 		removed++
@@ -88,12 +88,12 @@ func (m *Manager) removeExportImages(ctx context.Context) (removed int) {
 	return removed
 }
 
-func (m *Manager) pruneNetworks(ctx context.Context) {
-	if m.o.Config.DryRun {
-		m.d.Logger.Info("would prune unused networks")
+func (manager *Manager) pruneNetworks(ctx context.Context) {
+	if manager.config.DryRun {
+		manager.logger.Info("would prune unused networks")
 		return
 	}
-	if err := m.d.Docker.PruneNetworks(ctx); err != nil {
-		m.d.Logger.Warn("cannot prune networks", "error", err)
+	if err := manager.docker.PruneNetworks(ctx); err != nil {
+		manager.logger.Warn("cannot prune networks", "error", err)
 	}
 }

@@ -39,37 +39,37 @@ type passResult struct {
 // snapshot before every removal, so a container removal sends it back to the
 // start of tier 2 and anything the running build has just started using drops
 // out of the queue.
-func (m *Manager) pass(ctx context.Context) passResult {
+func (manager *Manager) pass(ctx context.Context) passResult {
 	skipped := map[string]bool{}
 	tier2 := false
 	var snap *inventory.Snapshot
 	// Tier 2's build-cache batch prunes up to this time and its key includes
 	// it, so one reading for the whole pass keeps a skipped batch skipped.
-	start := m.d.Now()
+	start := manager.now()
 	var res passResult
 	for {
 		if ctx.Err() != nil {
 			res.outcome = stopped
 			return res
 		}
-		stat, err := m.d.Disk()
+		stat, err := manager.readDisk()
 		if err != nil {
-			m.d.Logger.Error("cannot read free space", "error", err)
+			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
 		}
-		p := policy.Assess(stat, m.o.Thresholds)
+		p := policy.Assess(stat, manager.thresholds)
 		res.stat, res.pressure = stat, p
 		if !tier2 && p.MetTarget || tier2 && p.MetEmergencyTarget {
 			res.outcome = met
 			return res
 		}
-		if snap, err = m.snapshot(ctx, snap); err != nil {
-			m.d.Logger.Error("cannot list Docker objects", "error", err)
+		if snap, err = manager.snapshot(ctx, snap); err != nil {
+			manager.logger.Error("cannot list Docker objects", "error", err)
 			res.outcome = failed
 			return res
 		}
-		in := m.input(*snap)
+		in := manager.input(*snap)
 		res.input = in
 
 		c, ok := first(policy.Tier1(in), skipped)
@@ -89,8 +89,8 @@ func (m *Manager) pass(ctx context.Context) passResult {
 			}
 			tier, reason = 2, report.Emergency
 		}
-		if err := m.evict(ctx, c, tier, reason, *snap, p, skipped); err != nil {
-			m.d.Logger.Error("cannot read free space", "error", err)
+		if err := manager.evict(ctx, c, tier, reason, *snap, p, skipped); err != nil {
+			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
 		}
@@ -100,25 +100,25 @@ func (m *Manager) pass(ctx context.Context) passResult {
 // snapshot returns a new listing of Docker's objects, reconciled with the
 // usage log. Dry run removes nothing, so there the listing a pass or sweep
 // already has still holds its whole queue, and current is returned as it is.
-func (m *Manager) snapshot(ctx context.Context, current *inventory.Snapshot) (*inventory.Snapshot, error) {
-	if current != nil && m.o.Config.DryRun {
+func (manager *Manager) snapshot(ctx context.Context, current *inventory.Snapshot) (*inventory.Snapshot, error) {
+	if current != nil && manager.config.DryRun {
 		return current, nil
 	}
-	snap, err := m.d.Docker.Snapshot(ctx)
+	snap, err := manager.docker.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	m.d.Usage.Reconcile(snap, m.d.Now())
+	manager.usage.Reconcile(snap, manager.now())
 	return &snap, nil
 }
 
-func (m *Manager) input(snap inventory.Snapshot) policy.Input {
+func (manager *Manager) input(snap inventory.Snapshot) policy.Input {
 	return policy.Input{
 		Snapshot:    snap,
-		Usage:       m.d.Usage.View(),
-		PodStart:    m.o.PodStart,
-		KeepImages:  m.o.Config.KeepImages,
-		KeepVolumes: m.o.Config.KeepVolumes,
+		Usage:       manager.usage.View(),
+		PodStart:    manager.podStart,
+		KeepImages:  manager.config.KeepImages,
+		KeepVolumes: manager.config.KeepVolumes,
 	}
 }
 
@@ -138,8 +138,8 @@ func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate,
 // space just short of the target, and the next prune of the same batch must
 // come before newer items. Each such prune deletes a record, so it cannot
 // spin. The returned error means free space could not be read.
-func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
-	before, err := m.d.Disk()
+func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
+	before, err := manager.readDisk()
 	if err != nil {
 		return err
 	}
@@ -156,50 +156,50 @@ func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reaso
 	if c.Kind != policy.BuildCache {
 		skipped[c.Key()] = true
 	}
-	if m.o.Config.DryRun {
+	if manager.config.DryRun {
 		e.DryRun = true
-		m.d.Reporter.Evicted(e)
+		manager.reporter.Evicted(e)
 		skipped[c.Key()] = true
 		return nil
 	}
-	if err := m.remove(ctx, c, tier, snap, p); err != nil {
+	if err := manager.remove(ctx, c, tier, snap, p); err != nil {
 		if errors.Is(err, errNothingPruned) {
-			m.d.Logger.Info("build-cache prune deleted nothing; skipping the batch for this pass", "id", e.ID)
+			manager.logger.Info("build-cache prune deleted nothing; skipping the batch for this pass", "id", e.ID)
 		} else {
-			m.d.Logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
+			manager.logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
 		}
 		skipped[c.Key()] = true
 		return nil
 	}
-	if after, err := m.d.Disk(); err != nil {
-		m.d.Logger.Error("cannot read free space after eviction", "kind", e.Kind, "id", e.ID, "error", err)
+	if after, err := manager.readDisk(); err != nil {
+		manager.logger.Error("cannot read free space after eviction", "kind", e.Kind, "id", e.ID, "error", err)
 	} else {
 		e.FreeAfter = after.FreeBytes
 	}
 	e.FreedBytes = e.FreeAfter - e.FreeBefore
-	m.d.Reporter.Evicted(e)
-	t := m.totals[tier]
+	manager.reporter.Evicted(e)
+	t := manager.totals[tier]
 	t.Count++
 	t.FreedBytes += e.FreedBytes
-	m.totals[tier] = t
+	manager.totals[tier] = t
 	switch c.Kind {
 	case policy.Image:
-		m.d.Usage.DropImage(c.ID)
+		manager.usage.DropImage(c.ID)
 	case policy.Volume:
-		m.d.Usage.DropVolume(c.ID)
+		manager.usage.DropVolume(c.ID)
 	}
 	return nil
 }
 
-func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure) error {
+func (manager *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure) error {
 	switch c.Kind {
 	case policy.Image:
-		return m.d.Docker.RemoveImage(ctx, c.ID)
+		return manager.docker.RemoveImage(ctx, c.ID)
 	case policy.Volume:
-		return m.d.Docker.RemoveVolume(ctx, c.ID)
+		return manager.docker.RemoveVolume(ctx, c.ID)
 	case policy.Container:
 		// Tier 0 is leftovers from an unclean shutdown, which may still run.
-		return m.removeContainer(ctx, c.ID, containerVolumes(snap, c.ID), tier == 0)
+		return manager.removeContainer(ctx, c.ID, containerVolumes(snap, c.ID), tier == 0)
 	case policy.BuildCache:
 		if c.Until.IsZero() {
 			return errors.New("build-cache candidate has no until bound")
@@ -208,7 +208,7 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 		if tier == 2 {
 			pruneBytes = p.EmergencyPruneBytes
 		}
-		deleted, err := m.d.Docker.PruneBuildCache(ctx, docker.PruneOptions{
+		deleted, err := manager.docker.PruneBuildCache(ctx, docker.PruneOptions{
 			Until:        c.Until,
 			All:          c.All,
 			MaxUsedBytes: policy.PruneBound(snap.BuildCache, pruneBytes),
@@ -224,11 +224,11 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 	return fmt.Errorf("unknown candidate kind %q", c.Kind)
 }
 
-func (m *Manager) removeContainer(ctx context.Context, id string, volumes []string, force bool) error {
+func (manager *Manager) removeContainer(ctx context.Context, id string, volumes []string, force bool) error {
 	// Pinned volumes are never evicted, so a container mounting one keeps
 	// all its volumes; its unpinned anonymous ones become candidates later.
-	removeVolumes := !m.o.Config.KeepVolumes.Match(volumes...)
-	return m.d.Docker.RemoveContainer(ctx, id, force, removeVolumes)
+	removeVolumes := !manager.config.KeepVolumes.Match(volumes...)
+	return manager.docker.RemoveContainer(ctx, id, force, removeVolumes)
 }
 
 func containerVolumes(snap inventory.Snapshot, id string) []string {

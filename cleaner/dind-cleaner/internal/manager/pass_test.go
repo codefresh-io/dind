@@ -41,7 +41,7 @@ func count(calls []string, call string) int {
 
 func addImage(m *Manager, f *fakeDocker, id string, usedAt time.Time, freed int64, digests ...string) {
 	f.snap.Images = append(f.snap.Images, inventory.Image{ID: id, Digests: digests, Created: usedAt})
-	m.d.Usage.TouchImage(id, usedAt)
+	m.usage.TouchImage(id, usedAt)
 	f.freed["image:"+id] = freed
 }
 
@@ -212,7 +212,7 @@ func TestPassBoundsBuildCachePrune(t *testing.T) {
 func TestAnEmptyPruneIsNotLoggedAsAFailure(t *testing.T) {
 	m, f, _, clk := newManager(t, nil)
 	var log bytes.Buffer
-	m.d.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	m.logger = slog.New(slog.NewTextHandler(&log, nil))
 	f.disk.stat.FreeBytes = 150
 	f.snap.BuildCache = []inventory.CacheRecord{
 		{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},

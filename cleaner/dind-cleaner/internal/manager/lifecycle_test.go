@@ -51,7 +51,7 @@ func TestStartupDatesUnknownItems(t *testing.T) {
 
 			startup(t, m, tc.meta)
 
-			if got := m.d.Usage.View().Images["A"]; !got.Equal(tc.want) {
+			if got := m.usage.View().Images["A"]; !got.Equal(tc.want) {
 				t.Errorf("image A dated %s, want %s", got, tc.want)
 			}
 		})
@@ -79,7 +79,7 @@ func TestStartupRemovesLeftoverContainers(t *testing.T) {
 
 func TestStartupDeletesOldCleanerFiles(t *testing.T) {
 	m, _, _, _ := newManager(t, nil)
-	dir := m.o.StatDir
+	dir := m.statDir
 	if err := os.Mkdir(filepath.Join(dir, "events"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestStartupDeletesOldCleanerFiles(t *testing.T) {
 
 func TestStartupDryRunKeepsOldCleanerFiles(t *testing.T) {
 	m, _, _, _ := newManager(t, func(o *Options) { o.Config.DryRun = true })
-	dir := m.o.StatDir
+	dir := m.statDir
 	if err := os.Mkdir(filepath.Join(dir, "events"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestStartupReportsSummary(t *testing.T) {
 	}
 	want := report.StartSummary{
 		Disk:   f.disk.stat,
-		Levels: m.o.Thresholds,
+		Levels: m.thresholds,
 		Images: 2, Volumes: 1, BuildCacheRecords: 2, BuildCacheBytes: 30,
 		StateFound: true, StateAge: 90 * time.Second,
 	}
@@ -303,9 +303,9 @@ func TestStateWrittenAtMostOncePerInterval(t *testing.T) {
 		var touched time.Time
 		for s := 0; s < 25; s++ {
 			touched = T0.Add(time.Minute + time.Duration(s)*time.Second)
-			m.d.Usage.TouchImage("A", touched)
+			m.usage.TouchImage("A", touched)
 			tick(m, clk, s)
-			info, err := os.Stat(m.o.StatePath)
+			info, err := os.Stat(m.statePath)
 			if err != nil {
 				continue
 			}
@@ -319,7 +319,7 @@ func TestStateWrittenAtMostOncePerInterval(t *testing.T) {
 		}
 
 		tick(m, clk, 30)
-		l, _, err := usage.Load(m.o.StatePath, clk.t)
+		l, _, err := usage.Load(m.statePath, clk.t)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -330,22 +330,22 @@ func TestStateWrittenAtMostOncePerInterval(t *testing.T) {
 
 	t.Run("failed write is retried after the interval", func(t *testing.T) {
 		m, _, _, clk := newManager(t, func(o *Options) { o.Config.StateWriteInterval = 10 * time.Second })
-		blocker := filepath.Join(m.o.StatDir, "blocker")
+		blocker := filepath.Join(m.statDir, "blocker")
 		if err := os.WriteFile(blocker, nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		m.o.StatePath = filepath.Join(blocker, "state.json")
-		m.d.Usage.TouchImage("A", T0)
+		m.statePath = filepath.Join(blocker, "state.json")
+		m.usage.TouchImage("A", T0)
 
 		tick(m, clk, 0)
 
-		m.o.StatePath = filepath.Join(m.o.StatDir, "cleaner", "state.json")
+		m.statePath = filepath.Join(m.statDir, "cleaner", "state.json")
 		tick(m, clk, 5)
-		if _, err := os.Stat(m.o.StatePath); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(m.statePath); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("state file written 5s after a failed write (stat error %v), want it retried only after 10s", err)
 		}
 		tick(m, clk, 10)
-		if _, err := os.Stat(m.o.StatePath); err != nil {
+		if _, err := os.Stat(m.statePath); err != nil {
 			t.Errorf("state file not written 10s after a failed write: %v", err)
 		}
 	})
@@ -359,7 +359,7 @@ func TestShutdown(t *testing.T) {
 	if len(rec.evicted) != 1 || rec.evicted[0].FreedBytes != 60 {
 		t.Fatalf("evicted = %+v, want one eviction of 60 bytes", rec.evicted)
 	}
-	if err := os.Remove(m.o.StatePath); err != nil {
+	if err := os.Remove(m.statePath); err != nil {
 		t.Fatal(err)
 	}
 	f.calls = nil
@@ -376,7 +376,7 @@ func TestShutdown(t *testing.T) {
 	stateBeforeRemoval := false
 	f.onRemove = func() {
 		if len(destructive(f)) == 1 {
-			_, err := os.Stat(m.o.StatePath)
+			_, err := os.Stat(m.statePath)
 			stateBeforeRemoval = err == nil
 		}
 	}
@@ -466,7 +466,7 @@ func TestShutdownStopsAtDeadline(t *testing.T) {
 	if got := destructive(f); len(got) != 0 {
 		t.Errorf("removals = %q, want none", got)
 	}
-	if _, err := os.Stat(m.o.StatePath); err != nil {
+	if _, err := os.Stat(m.statePath); err != nil {
 		t.Errorf("state file not written: %v", err)
 	}
 	if len(rec.finished) != 1 {

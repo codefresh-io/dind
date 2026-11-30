@@ -32,8 +32,18 @@ type Options struct {
 }
 
 type Manager struct {
-	o Options
-	d Deps
+	config     config.Config
+	thresholds config.Thresholds
+	podStart   time.Time
+	statDir    string
+	statePath  string
+
+	docker   docker.API
+	readDisk func() (disk.Stat, error)
+	usage    *usage.Log
+	reporter report.Reporter
+	logger   *slog.Logger
+	now      func() time.Time
 
 	woken atomic.Bool
 
@@ -51,72 +61,85 @@ type Manager struct {
 	totals map[int]report.Totals
 }
 
-func New(o Options, d Deps) *Manager {
-	return &Manager{o: o, d: d, totals: map[int]report.Totals{}}
+func New(options Options, deps Deps) *Manager {
+	return &Manager{
+		config:     options.Config,
+		thresholds: options.Thresholds,
+		podStart:   options.PodStart,
+		statDir:    options.StatDir,
+		statePath:  options.StatePath,
+		docker:     deps.Docker,
+		readDisk:   deps.Disk,
+		usage:      deps.Usage,
+		reporter:   deps.Reporter,
+		logger:     deps.Logger,
+		now:        deps.Now,
+		totals:     map[int]report.Totals{},
+	}
 }
 
-func (m *Manager) Wake() { m.woken.Store(true) }
+func (manager *Manager) Wake() { manager.woken.Store(true) }
 
-func (m *Manager) Tick(ctx context.Context) {
-	stat, err := m.d.Disk()
+func (manager *Manager) Tick(ctx context.Context) {
+	stat, err := manager.readDisk()
 	if err != nil {
-		m.d.Logger.Error("cannot read free space", "error", err)
+		manager.logger.Error("cannot read free space", "error", err)
 		return
 	}
-	defer m.saveIfDue()
-	if m.o.Config.MaxUnusedAge > 0 {
-		if now := m.d.Now(); now.Sub(m.lastSweep) >= m.o.Config.AgeSweepInterval {
-			m.sweep(ctx, now)
+	defer manager.saveIfDue()
+	if manager.config.MaxUnusedAge > 0 {
+		if now := manager.now(); now.Sub(manager.lastSweep) >= manager.config.AgeSweepInterval {
+			manager.sweep(ctx, now)
 		}
 	}
-	p := policy.Assess(stat, m.o.Thresholds)
+	p := policy.Assess(stat, manager.thresholds)
 	if !p.BelowEmergency {
-		m.lastBelowEmergency = false
+		manager.lastBelowEmergency = false
 	}
 	if !p.BelowMin {
-		m.idle = false
+		manager.idle = false
 		return
 	}
-	if m.idle && !m.recheckDue(p) {
+	if manager.idle && !manager.recheckDue(p) {
 		return
 	}
 
-	woken := m.woken.Swap(false)
-	res := m.pass(ctx)
+	woken := manager.woken.Swap(false)
+	res := manager.pass(ctx)
 	switch res.outcome {
 	case met:
-		m.idle = false
+		manager.idle = false
 	case exhausted:
-		if !m.idle {
-			m.d.Reporter.NothingLeft(nothingLeft(res.stat, policy.Protected(res.input)))
+		if !manager.idle {
+			manager.reporter.NothingLeft(nothingLeft(res.stat, policy.Protected(res.input)))
 		}
-		m.idle = true
-		m.lastPass = m.d.Now()
-		m.lastBelowEmergency = res.pressure.BelowEmergency
+		manager.idle = true
+		manager.lastPass = manager.now()
+		manager.lastBelowEmergency = res.pressure.BelowEmergency
 	case failed, stopped:
 		if woken {
-			m.woken.Store(true)
+			manager.woken.Store(true)
 		}
 	}
 }
 
 // saveIfDue writes the state file when it has changed, at most once per
 // Config.StateWriteInterval. A failed write waits for the next interval too.
-func (m *Manager) saveIfDue() {
-	if !m.d.Usage.Dirty() {
+func (manager *Manager) saveIfDue() {
+	if !manager.usage.Dirty() {
 		return
 	}
-	now := m.d.Now()
-	if now.Sub(m.lastSaveTried) < m.o.Config.StateWriteInterval {
+	now := manager.now()
+	if now.Sub(manager.lastSaveTried) < manager.config.StateWriteInterval {
 		return
 	}
-	m.lastSaveTried = now
-	m.saveState()
+	manager.lastSaveTried = now
+	manager.saveState()
 }
 
-func (m *Manager) saveState() {
-	if err := m.d.Usage.Save(m.o.StatePath, m.o.PodStart); err != nil {
-		m.d.Logger.Error("cannot write the state file", "path", m.o.StatePath, "error", err)
+func (manager *Manager) saveState() {
+	if err := manager.usage.Save(manager.statePath, manager.podStart); err != nil {
+		manager.logger.Error("cannot write the state file", "path", manager.statePath, "error", err)
 	}
 }
 
@@ -124,11 +147,11 @@ func (m *Manager) saveState() {
 // or was removed may have freed an image or volume, but a build can end
 // containers every second, so those wakes are spaced by
 // Config.WakeRecheckInterval.
-func (m *Manager) recheckDue(p policy.Pressure) bool {
-	sinceLastPass := m.d.Now().Sub(m.lastPass)
-	return (p.BelowEmergency && !m.lastBelowEmergency) ||
-		sinceLastPass >= m.o.Config.IdleRecheckInterval ||
-		(m.woken.Load() && sinceLastPass >= m.o.Config.WakeRecheckInterval)
+func (manager *Manager) recheckDue(p policy.Pressure) bool {
+	sinceLastPass := manager.now().Sub(manager.lastPass)
+	return (p.BelowEmergency && !manager.lastBelowEmergency) ||
+		sinceLastPass >= manager.config.IdleRecheckInterval ||
+		(manager.woken.Load() && sinceLastPass >= manager.config.WakeRecheckInterval)
 }
 
 func nothingLeft(stat disk.Stat, n policy.Counts) report.NothingLeft {
