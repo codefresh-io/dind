@@ -109,9 +109,30 @@ func TestLoadLevels(t *testing.T) {
 			wantSpace: Levels{Level{Bytes: 5 << 30}, Level{Bytes: 8 << 30}, Level{Bytes: 2 << 30}},
 		},
 		{
-			name:      "fractional percentage",
-			env:       map[string]string{"CLEANER_SPACE_MIN_FREE": "12.5%"},
+			name: "fractional percentage",
+			env: map[string]string{
+				"CLEANER_SPACE_MIN_FREE": "12.5%", "CLEANER_SPACE_TARGET_FREE": "25%", "CLEANER_SPACE_EMERGENCY_FREE": "10%",
+			},
 			wantSpace: Levels{pct(12.5), pct(25), pct(10)},
+		},
+		{
+			name:      "one level alone resets all three",
+			env:       map[string]string{"CLEANER_SPACE_MIN_FREE": "5GB"},
+			wantSpace: DefaultLevels(), wantNotes: 1,
+			noteNames: "CLEANER_SPACE_MIN_FREE set without CLEANER_SPACE_TARGET_FREE, CLEANER_SPACE_EMERGENCY_FREE",
+		},
+		{
+			name:      "two levels reset all three",
+			env:       map[string]string{"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_EMERGENCY_FREE": "5%"},
+			wantSpace: DefaultLevels(), wantNotes: 1,
+			noteNames: "CLEANER_SPACE_MIN_FREE, CLEANER_SPACE_EMERGENCY_FREE set without CLEANER_SPACE_TARGET_FREE",
+		},
+		{
+			name:       "one inode level alone resets all three",
+			env:        map[string]string{"CLEANER_INODES_TARGET_FREE": "30%"},
+			wantSpace:  DefaultLevels(),
+			wantInodes: DefaultLevels(), wantNotes: 1,
+			noteNames: "CLEANER_INODES_TARGET_FREE set without CLEANER_INODES_MIN_FREE, CLEANER_INODES_EMERGENCY_FREE",
 		},
 		{
 			name: "sizes with any unit",
@@ -158,16 +179,19 @@ func TestLoadLevels(t *testing.T) {
 			wantNotes: 1,
 		},
 		{
-			name:      "min free wins over old threshold",
-			env:       map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_MIN_FREE": "15%"},
-			wantSpace: levels(15, 25, 10),
+			name: "the three levels win over the old threshold",
+			env: map[string]string{
+				"DISK_USAGE_THRESHOLD":   "0.9",
+				"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_TARGET_FREE": "30%", "CLEANER_SPACE_EMERGENCY_FREE": "5%",
+			},
+			wantSpace: levels(15, 30, 5),
 			wantNotes: 1,
 		},
 		{
-			name:      "target free replaces derived target",
+			name:      "an incomplete set of levels does not fall back to the old threshold",
 			env:       map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"},
-			wantSpace: levels(10, 30, 5),
-			wantNotes: 1,
+			wantSpace: DefaultLevels(),
+			wantNotes: 2,
 		},
 		{name: "old threshold 1.5", env: map[string]string{"DISK_USAGE_THRESHOLD": "1.5"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "DISK_USAGE_THRESHOLD"},
 		{name: "old threshold 0", env: map[string]string{"DISK_USAGE_THRESHOLD": "0"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "DISK_USAGE_THRESHOLD"},
@@ -204,7 +228,10 @@ func TestLoadLevels(t *testing.T) {
 }
 
 func TestLoadOldThresholdIgnoredNote(t *testing.T) {
-	c := Load(env(map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_MIN_FREE": "15%"}))
+	c := Load(env(map[string]string{
+		"DISK_USAGE_THRESHOLD":   "0.9",
+		"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_TARGET_FREE": "30%", "CLEANER_SPACE_EMERGENCY_FREE": "5%",
+	}))
 	if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "DISK_USAGE_THRESHOLD") || !strings.Contains(c.Notes[0], "ignored") {
 		t.Fatalf("Notes = %q, want one saying DISK_USAGE_THRESHOLD was ignored", c.Notes)
 	}
@@ -217,7 +244,7 @@ func TestLoadOldThresholdNoteFollowsTheOutcome(t *testing.T) {
 		want string
 	}{
 		{"used", map[string]string{"DISK_USAGE_THRESHOLD": "0.9"}, "DISK_USAGE_THRESHOLD=0.9 used: min 10%, target 15%, emergency 5%"},
-		{"used with a target set", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"}, "DISK_USAGE_THRESHOLD=0.9 used: min 10%, target 30%, emergency 5%"},
+		{"incomplete new levels", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"}, "DISK_USAGE_THRESHOLD=0.9 not used, the space levels are incomplete and fell back to defaults"},
 		{"invalid new level", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "abc"}, "DISK_USAGE_THRESHOLD=0.9 not used, CLEANER_SPACE_TARGET_FREE is invalid and the space levels fell back to defaults"},
 		{"inodes", map[string]string{"INODES_USAGE_THRESHOLD": "0.7", "CLEANER_INODES_EMERGENCY_FREE": "5GB"}, "INODES_USAGE_THRESHOLD=0.7 not used, CLEANER_INODES_EMERGENCY_FREE is invalid and the inodes levels fell back to defaults"},
 	} {

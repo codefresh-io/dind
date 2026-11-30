@@ -124,7 +124,7 @@ Three levels, each for bytes and for inodes:
 | `targetFree` | 25% | A normal pass stops here. |
 | `emergencyFree` | 10% | Below this, with nothing older left, this build's idle cache may go. |
 
-Byte levels accept a percentage of the filesystem or an absolute size with a unit suffix, such as `5GB`. A bare number such as `20` is invalid: read as bytes, three levels with their percent signs forgotten would turn the cleaner off without a word. Inode levels are percentages and are skipped when the filesystem reports no inode total. Invalid combinations (not `emergency < min < target`) fall back to defaults with a log line.
+Byte levels accept a percentage of the filesystem or an absolute size with a unit suffix, such as `5GB`. A bare number such as `20` is invalid: read as bytes, three levels with their percent signs forgotten would turn the cleaner off without a word. Inode levels are percentages and are skipped when the filesystem reports no inode total. The three levels of a resource are set together or not at all. An incomplete set and an invalid combination (not `emergency < min < target`) both fall back to defaults with a log line.
 
 On `local` the same levels apply to the node's disk. The cleaner can only free its own cache, so it may run out of candidates without reaching the target; it then idles as described below.
 
@@ -256,7 +256,7 @@ Interval and timeout variables carry their unit in the name. All of them are who
 
 | Variable | Handling |
 |---|---|
-| `DISK_USAGE_THRESHOLD` | Used when `CLEANER_SPACE_MIN_FREE` is unset: `minFree = 1 − value`, `targetFree = minFree + 5 points`, `emergencyFree = minFree / 2`. The chart default `0.8` gives the new defaults. |
+| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: `minFree = 1 − value`, `targetFree = minFree + 5 points`, `emergencyFree = minFree / 2`. The chart default `0.8` gives the new defaults. |
 | `INODES_USAGE_THRESHOLD` | The same, for inodes. |
 | `CLEANER_DRY_RUN` | Same name, kept. Any non-empty value other than `false` or `0` enables it. |
 | `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Today this turns all cleaning off. It still does, unless `CLEANER_ENABLED=true`. |
@@ -357,3 +357,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: three changes to the idle rule, from the pull-request review. The idle recheck interval counts from the end of a pass, not its start: a pass longer than the interval was due again at once. Passes woken by container events are spaced by the new `CLEANER_WAKE_RECHECK_INTERVAL_SECONDS` (5 seconds by default): a build that ends containers every second ran a full pass every second while nothing could be evicted. A dry-run pass or sweep takes one snapshot for its whole queue instead of one per candidate. Not changed: a candidate that failed is tried and logged again on every pass. Decided by the user.
 - 2026-11-30: volume events are followed on a stream of their own. The pull-request review found that the tracker applied events one at a time and waited for a container inspect, up to the Docker call timeout, on every container create and start; a volume's mount event could wait behind that while a pass evicted the volume as cache from before the build. It follows from the code and was not reproduced. An image's use can still lag in the same way. Decided by the user.
 - 2026-11-30: when the data root has no available space, the backstop assumes a root reserve of at least 5% of the size. The pull-request review found that a volume filled into the reserve gave a reserve close to zero, which put the backstop back at about 0% free as `df` shows it. On a full filesystem that keeps no reserve the backstop then acts at about the emergency level, not half of it, for that pod. Decided by the user.
+- 2026-11-30: the three levels of a resource are set together or not at all; with only one or two set, all three fall back to the defaults and the old threshold is not used. The pull-request review found that a single level was checked against the fixed defaults of the other two, so that `CLEANER_SPACE_MIN_FREE=5GB` on a 16Gi volume, the example in this document, reverted all three. The chart defines all three, so a customer has to unset one to get there. Decided by the user.
