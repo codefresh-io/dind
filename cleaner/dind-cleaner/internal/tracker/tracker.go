@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/codefresh-io/dind-cleaner/internal/docker"
@@ -18,9 +19,15 @@ type Resolver interface {
 }
 
 type Source interface {
-	Events(ctx context.Context, since time.Time) (<-chan docker.Event, <-chan error)
+	Events(ctx context.Context, since time.Time, types ...string) (<-chan docker.Event, <-chan error)
 	Replay(ctx context.Context, since, until time.Time) ([]docker.Event, error)
 }
+
+// liveStreams are the event types of each live stream. A volume event needs
+// no Docker call to apply, while a container event waits for an inspect. On
+// its own stream a volume's use is recorded at once, so a pass cannot take a
+// volume the running build has just mounted for cache from before the build.
+var liveStreams = [][]string{{"volume"}, {"container", "image"}}
 
 // dockerEventBuffer is how many events of all types Docker keeps for replay.
 const dockerEventBuffer = 256
@@ -106,7 +113,7 @@ func imageID(ctx context.Context, r Resolver, ref string) (string, error) {
 
 // Run replays every event since the pod start before it calls Ready, retrying
 // until a replay completes, so that no removal decides on a log that misses a
-// use made in this pod. It then follows the live stream from the end of the
+// use made in this pod. It then follows the live streams from the end of the
 // replay, reconnecting after errors, until ctx is done.
 func Run(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) {
 	since, ok := catchUp(ctx, src, l, r, o)
@@ -114,8 +121,17 @@ func Run(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) {
 		return
 	}
 	o.Ready()
+	var streams sync.WaitGroup
+	for _, types := range liveStreams {
+		streams.Go(func() { follow(ctx, src, l, r, o, since, types) })
+	}
+	streams.Wait()
+}
+
+func follow(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options, since time.Time, types []string) {
+	logger := o.Logger.With("events", strings.Join(types, ","))
 	for ctx.Err() == nil {
-		since = consume(ctx, src, l, r, o.Wake, since, o.Logger)
+		since = consume(ctx, src, l, r, o.Wake, since, logger, types)
 		if !wait(ctx, o.Retry) {
 			return
 		}
@@ -182,10 +198,10 @@ func record(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event, logg
 	return wake
 }
 
-func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, logger *slog.Logger) time.Time {
+func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, logger *slog.Logger, types []string) time.Time {
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	events, errs := src.Events(streamCtx, since)
+	events, errs := src.Events(streamCtx, since, types...)
 	for {
 		select {
 		case <-ctx.Done():

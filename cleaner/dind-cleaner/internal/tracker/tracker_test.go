@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -223,9 +224,17 @@ type scriptedReplay struct {
 
 type window struct{ since, until time.Time }
 
+const (
+	volumeStream    = "volume"
+	containerStream = "container,image"
+)
+
+// fakeSource serves the scripted streams to each live stream separately: the
+// nth connection of a stream gets the nth script, with only the events of
+// that stream's types.
 type fakeSource struct {
 	mu      sync.Mutex
-	since   []time.Time
+	since   map[string][]time.Time
 	streams []scriptedStream
 	calls   chan struct{}
 	windows []window
@@ -235,7 +244,7 @@ type fakeSource struct {
 }
 
 func newSource(streams ...scriptedStream) *fakeSource {
-	return &fakeSource{streams: streams, calls: make(chan struct{}, 100)}
+	return &fakeSource{since: map[string][]time.Time{}, streams: streams, calls: make(chan struct{}, 100)}
 }
 
 func (s *fakeSource) Replay(_ context.Context, since, until time.Time) ([]docker.Event, error) {
@@ -255,10 +264,11 @@ func (s *fakeSource) replayed() []window {
 	return append([]window(nil), s.windows...)
 }
 
-func (s *fakeSource) Events(ctx context.Context, since time.Time) (<-chan docker.Event, <-chan error) {
+func (s *fakeSource) Events(ctx context.Context, since time.Time, types ...string) (<-chan docker.Event, <-chan error) {
+	stream := strings.Join(types, ",")
 	s.mu.Lock()
-	n := len(s.since)
-	s.since = append(s.since, since)
+	n := len(s.since[stream])
+	s.since[stream] = append(s.since[stream], since)
 	var st scriptedStream
 	if n < len(s.streams) {
 		st = s.streams[n]
@@ -274,6 +284,9 @@ func (s *fakeSource) Events(ctx context.Context, since time.Time) (<-chan docker
 		defer close(out)
 		defer close(errs)
 		for _, e := range st.events {
+			if !slices.Contains(types, e.Type) {
+				continue
+			}
 			select {
 			case out <- e:
 			case <-ctx.Done():
@@ -291,10 +304,10 @@ func (s *fakeSource) Events(ctx context.Context, since time.Time) (<-chan docker
 	return out, errs
 }
 
-func (s *fakeSource) sinces() []time.Time {
+func (s *fakeSource) sinces(stream string) []time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]time.Time(nil), s.since...)
+	return slices.Clone(s.since[stream])
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -361,7 +374,7 @@ func TestRunReconnectsFromLastEvent(t *testing.T) {
 	}
 	cancel()
 	waitDone(t, done)
-	got := src.sinces()
+	got := src.sinces(volumeStream)
 	if len(got) != 2 || !got[0].Equal(replayEnd) || !got[1].Equal(t1) {
 		t.Fatalf("since values = %v", got)
 	}
@@ -375,10 +388,10 @@ func TestRunReconnectsWhenStreamClosesWithoutError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, 5*time.Millisecond, func() {}))
-	waitFor(t, func() bool { return len(src.sinces()) == 2 })
+	waitFor(t, func() bool { return len(src.sinces(volumeStream)) == 2 })
 	cancel()
 	waitDone(t, done)
-	if got := src.sinces(); !got[1].Equal(t1) {
+	if got := src.sinces(volumeStream); !got[1].Equal(t1) {
 		t.Fatalf("since values = %v", got)
 	}
 }
@@ -386,14 +399,14 @@ func TestRunReconnectsWhenStreamClosesWithoutError(t *testing.T) {
 func TestRunKeepsStreamAfterApplyError(t *testing.T) {
 	src := newSource(scriptedStream{events: []docker.Event{
 		{Type: "container", Action: "create", ID: "gone", Image: "missing:1", Time: t0},
-		{Type: "volume", Action: "create", ID: "v", Time: t0.Add(time.Second)},
+		{Type: "image", Action: "tag", ID: "sha256:img", Time: t0.Add(time.Second)},
 	}, block: true})
 	l := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() {}))
-	waitFor(t, func() bool { return len(l.View().Volumes) == 1 })
-	if n := len(src.sinces()); n != 1 {
+	waitFor(t, func() bool { return len(l.View().Images) == 1 })
+	if n := len(src.sinces(containerStream)); n != 1 {
 		t.Fatalf("Events called %d times", n)
 	}
 	cancel()
@@ -411,7 +424,11 @@ func TestRunCallsWake(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() { mu.Lock(); wakes++; mu.Unlock() }))
-	waitFor(t, func() bool { return len(l.View().Volumes) == 1 })
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return wakes > 0 && len(l.View().Volumes) == 1
+	})
 	cancel()
 	waitDone(t, done)
 	mu.Lock()
@@ -426,12 +443,16 @@ func TestRunReturnsWhenCancelledDuringRetryWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
-	<-src.calls
+	for range liveStreams {
+		<-src.calls
+	}
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	waitDone(t, done)
-	if n := len(src.sinces()); n != 1 {
-		t.Fatalf("Events called %d times", n)
+	for _, stream := range []string{volumeStream, containerStream} {
+		if n := len(src.sinces(stream)); n != 1 {
+			t.Fatalf("Events called %d times for %s", n, stream)
+		}
 	}
 }
 
@@ -441,6 +462,45 @@ func TestRunReturnsWhenCancelledWhileStreaming(t *testing.T) {
 	defer cancel()
 	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
 	<-src.calls
+	cancel()
+	waitDone(t, done)
+}
+
+type blockingResolver struct {
+	*fakeResolver
+	inspecting chan struct{}
+	release    chan struct{}
+}
+
+func (r blockingResolver) ContainerImage(ctx context.Context, id string) (string, error) {
+	r.inspecting <- struct{}{}
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	return r.fakeResolver.ContainerImage(ctx, id)
+}
+
+func TestVolumeEventsDoNotWaitForAContainerInspect(t *testing.T) {
+	mounted := t0.Add(time.Second)
+	src := newSource(scriptedStream{events: []docker.Event{
+		{Type: "container", Action: "start", ID: "c1", Time: t0},
+		{Type: "volume", Action: "mount", ID: "work", Time: mounted},
+	}, block: true})
+	r := blockingResolver{newResolver(), make(chan struct{}, 1), make(chan struct{})}
+	l := usage.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runAsync(ctx, src, l, r, options(t0, time.Hour, func() {}))
+
+	<-r.inspecting
+	waitFor(t, func() bool { return l.View().Volumes["work"].Equal(mounted) })
+	if images := l.View().Images; len(images) != 0 {
+		t.Errorf("images = %v while the inspect is still blocked, want none", images)
+	}
+	close(r.release)
+	waitFor(t, func() bool { return l.View().Images["sha256:img"].Equal(t0) })
 	cancel()
 	waitDone(t, done)
 }
@@ -481,7 +541,9 @@ func TestCatchUpAppliesReplayBeforeReady(t *testing.T) {
 	defer cancel()
 	done := runAsync(ctx, src, l, newResolver(), o)
 
-	<-src.calls
+	for range liveStreams {
+		<-src.calls
+	}
 	cancel()
 	waitDone(t, done)
 	if rd.count() != 1 {
@@ -494,8 +556,10 @@ func TestCatchUpAppliesReplayBeforeReady(t *testing.T) {
 	if got := src.replayed(); len(got) != 1 || !got[0].since.Equal(podStart) || !got[0].until.Equal(replayEnd) {
 		t.Errorf("replays = %v, want one from the pod start %s to %s", got, podStart, replayEnd)
 	}
-	if got := src.sinces(); len(got) != 1 || !got[0].Equal(replayEnd) {
-		t.Errorf("live stream since = %v, want the end of the replay %s", got, replayEnd)
+	for _, stream := range []string{volumeStream, containerStream} {
+		if got := src.sinces(stream); len(got) != 1 || !got[0].Equal(replayEnd) {
+			t.Errorf("live %s stream since = %v, want the end of the replay %s", stream, got, replayEnd)
+		}
 	}
 }
 
@@ -544,8 +608,8 @@ func TestFailingCatchUpDoesNotSignalReady(t *testing.T) {
 	if rd.count() != 0 {
 		t.Errorf("Ready called %d times, want 0", rd.count())
 	}
-	if n := len(src.sinces()); n != 0 {
-		t.Errorf("live stream opened %d times, want 0", n)
+	if n := len(src.sinces(volumeStream)) + len(src.sinces(containerStream)); n != 0 {
+		t.Errorf("live streams opened %d times, want 0", n)
 	}
 }
 
@@ -558,7 +622,7 @@ func TestReadyIsSignalledOnceAcrossReconnects(t *testing.T) {
 	defer cancel()
 	done := runAsync(ctx, src, usage.New(), newResolver(), o)
 
-	waitFor(t, func() bool { return len(src.sinces()) == 3 })
+	waitFor(t, func() bool { return len(src.sinces(volumeStream)) == 3 })
 	cancel()
 	waitDone(t, done)
 	if n := len(src.replayed()); n != 1 {

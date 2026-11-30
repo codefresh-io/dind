@@ -126,7 +126,7 @@ func TestEventsEndWithoutErrorWhenDockerClosesTheStream(t *testing.T) {
 		_, _ = w.Write([]byte(`{"Type":"container","Action":"start","Actor":{"ID":"c1","Attributes":{"image":"alpine"}},"timeNano":5}` + "\n"))
 	})
 
-	events, errs := c.Events(context.Background(), time.Unix(1, 0))
+	events, errs := c.Events(context.Background(), time.Unix(1, 0), "container", "image")
 	var got []Event
 	for ev := range events {
 		got = append(got, ev)

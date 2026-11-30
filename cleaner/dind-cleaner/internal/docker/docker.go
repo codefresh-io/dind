@@ -190,11 +190,12 @@ func (c *Client) PruneNetworks(ctx context.Context) error {
 	return err
 }
 
-// Events is not bounded by the call timeout: the stream lives as long as ctx.
-func (c *Client) Events(ctx context.Context, since time.Time) (<-chan Event, <-chan error) {
+// Events follows the events of the given types. It is not bounded by the
+// call timeout: the stream lives as long as ctx.
+func (c *Client) Events(ctx context.Context, since time.Time, types ...string) (<-chan Event, <-chan error) {
 	return c.stream(ctx, client.EventsListOptions{
 		Since:   stamp(since),
-		Filters: client.Filters{}.Add("type", "container", "image", "volume"),
+		Filters: client.Filters{}.Add("type", types...),
 	})
 }
 

@@ -201,7 +201,7 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 
 	evCtx, cancel := context.WithTimeout(ctx, eventWait)
 	defer cancel()
-	stream, errs := ad.Events(evCtx, start)
+	stream, errs := ad.Events(evCtx, start, "container", "image")
 	var created *docker.Event
 	for created == nil {
 		select {
