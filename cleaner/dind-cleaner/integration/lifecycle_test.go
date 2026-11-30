@@ -157,6 +157,22 @@ func TestScenarioDisabled(t *testing.T) {
 	}
 }
 
+func TestScenarioImagesLibWithoutALibrary(t *testing.T) {
+	p := NewEnv(t).StartPod(t, PodOptions{Env: map[string]string{"USE_DIND_IMAGES_LIB": "true"}})
+	saveLogsOnFailure(t, p)
+	waitCleanerStarted(t, p, 1)
+
+	if args := cleanerArgs(p); !strings.Contains(args, "--data-root /var/lib/docker ") {
+		t.Errorf("the cleaner does not run on the data root dockerd uses: %s", args)
+	}
+	if args := dockerdArgs(t, p); strings.Contains(args, "--data-root") || !strings.Contains(args, "--config-file "+effectiveDaemonJSON) {
+		t.Errorf("dockerd must run on its default root with %s: %s", effectiveDaemonJSON, args)
+	}
+	if logs := p.Logs(); strings.Contains(logs, "restarting") || strings.Contains(logs, "cannot read the data root") {
+		t.Errorf("the cleaner failed on the data root:\n%s", logs)
+	}
+}
+
 func TestScenarioCleanerRestarted(t *testing.T) {
 	p := NewEnv(t).StartPod(t, PodOptions{Env: map[string]string{"CLEANER_RESTART_INTERVAL_SECONDS": "2"}})
 	waitCleanerStarted(t, p, 1)

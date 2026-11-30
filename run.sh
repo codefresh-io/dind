@@ -72,7 +72,7 @@ cleaner_supervisor() {
   local pid="" rc=0 terminating=""
   trap 'terminating=1; [[ -n "${pid}" ]] && kill -TERM "${pid}" 2>/dev/null' TERM
   while [[ -z "${terminating}" ]]; do
-    dind-cleaner run --data-root "${DOCKERD_DATA_ROOT}" --stat-dir "${DIND_VOLUME_STAT_DIR}" --pod-start "${POD_START_TS}" <&- &
+    dind-cleaner run --data-root "${DOCKERD_ACTUAL_DATA_ROOT}" --stat-dir "${DIND_VOLUME_STAT_DIR}" --pod-start "${POD_START_TS}" <&- &
     pid=$!
     [[ -n "${terminating}" ]] && kill -TERM "${pid}" 2>/dev/null
     wait "${pid}"; rc=$?
@@ -178,6 +178,10 @@ do
 done
 
 #DOCKERD_PARAMS=""
+# With USE_DIND_IMAGES_LIB, DOCKERD_DATA_ROOT names the directory a library is
+# moved to, and the SIGTERM trap removes it. When no library is available
+# dockerd still runs on its default root, so the cleaner gets this instead.
+DOCKERD_ACTUAL_DATA_ROOT=${DOCKERD_DATA_ROOT}
 if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; then
    mkdir -p ${DIND_IMAGES_LIB_DIR}/../pods
    DOCKERD_DATA_ROOT=$(realpath ${DIND_IMAGES_LIB_DIR}/..)/pods/${POD_NAME}
@@ -190,6 +194,7 @@ if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; the
      mv $ii "${DOCKERD_DATA_ROOT}" && \
      DOCKERD_PARAMS="${DOCKERD_PARAMS} --data-root ${DOCKERD_DATA_ROOT}" && \
      export DOCKERD_DATA_ROOT && \
+     DOCKERD_ACTUAL_DATA_ROOT=${DOCKERD_DATA_ROOT} && \
      echo "Successfully moved ${ii} to ${DOCKERD_DATA_ROOT} " && \
      break
    done
@@ -199,7 +204,7 @@ DOCKERD_CONFIG_FILE=/etc/docker/daemon.json
 DOCKERD_EFFECTIVE_CONFIG_FILE=/run/dind-cleaner/daemon.json
 mkdir -p "$(dirname "${DOCKERD_EFFECTIVE_CONFIG_FILE}")"
 rm -f "${DOCKERD_EFFECTIVE_CONFIG_FILE}"
-if ! dind-cleaner daemon-config --input "${DOCKERD_CONFIG_FILE}" --output "${DOCKERD_EFFECTIVE_CONFIG_FILE}" --data-root "${DOCKERD_DATA_ROOT}"; then
+if ! dind-cleaner daemon-config --input "${DOCKERD_CONFIG_FILE}" --output "${DOCKERD_EFFECTIVE_CONFIG_FILE}" --data-root "${DOCKERD_ACTUAL_DATA_ROOT}"; then
   echo "dind-cleaner daemon-config failed, starting dockerd with ${DOCKERD_CONFIG_FILE}"
 elif [[ -f "${DOCKERD_EFFECTIVE_CONFIG_FILE}" ]]; then
   if dockerd --validate --feature containerd-snapshotter=false --config-file "${DOCKERD_EFFECTIVE_CONFIG_FILE}" ${DOCKERD_PARAMS}; then
