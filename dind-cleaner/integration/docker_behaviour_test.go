@@ -453,7 +453,7 @@ func TestDockerLowSpaceRuleInert(t *testing.T) {
 	if ballastMiB <= 0 {
 		t.Fatalf("phase B: only %d bytes free of %d, cannot leave 3%% free", free, total)
 	}
-	pod.Exec("dd", "if=/dev/zero", "of=/var/lib/docker/it-ballast", "bs=1M", fmt.Sprintf("count=%d", ballastMiB))
+	pod.Exec("dd", "if=/dev/zero", "of=/var/lib/docker/test-ballast", "bs=1M", fmt.Sprintf("count=%d", ballastMiB))
 	freeAfter, _ := pod.Disk()
 	t.Logf("phase B: wrote %d MiB of ballast; available %d of %d bytes, free including the root reserve %d, minFreeSpace %d",
 		ballastMiB, freeAfter, total, freeAfter+pod.Reserved(), level)

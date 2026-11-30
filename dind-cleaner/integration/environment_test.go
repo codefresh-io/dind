@@ -36,16 +36,16 @@ const DefaultDaemonJSON = `{"hosts":["unix:///var/run/docker.sock","tcp://0.0.0.
 const (
 	registryImage    = "registry:2"
 	busyboxImage     = "busybox:1.37"
-	defaultMkfsImage = "dind-it-mkfs:local"
+	defaultMkfsImage = "dind-test-mkfs:local"
 	diskSize         = "1G"
 	podAPITimeout    = 120 * time.Second
 	pollInterval     = 500 * time.Millisecond
 )
 
 const bootstrap = `set -e
-mount -o loop /it-disk/disk.img /var/lib/docker
+mount -o loop /test-disk/disk.img /var/lib/docker
 mkdir -p /etc/docker
-printf '%s' "$IT_DAEMON_JSON" > /etc/docker/daemon.json
+printf '%s' "$TEST_DAEMON_JSON" > /etc/docker/daemon.json
 exec /dind/run.sh
 `
 
@@ -62,11 +62,11 @@ type Env struct {
 
 func NewEnv(t *testing.T) *Env {
 	t.Helper()
-	image := os.Getenv("DIND_IT_IMAGE")
+	image := os.Getenv("DIND_TEST_IMAGE")
 	if image == "" {
-		t.Skip("DIND_IT_IMAGE is not set; run the integration tests with `make integration`")
+		t.Skip("DIND_TEST_IMAGE is not set; run the integration tests with `make integration`")
 	}
-	mkfsImage := os.Getenv("DIND_IT_MKFS_IMAGE")
+	mkfsImage := os.Getenv("DIND_TEST_MKFS_IMAGE")
 	if mkfsImage == "" {
 		mkfsImage = defaultMkfsImage
 	}
@@ -74,9 +74,9 @@ func NewEnv(t *testing.T) *Env {
 	env := &Env{
 		image:    image,
 		suffix:   suffix,
-		network:  "dind-it-net-" + suffix,
-		registry: "dind-it-registry-" + suffix,
-		disk:     "dind-it-disk-" + suffix,
+		network:  "dind-test-net-" + suffix,
+		registry: "dind-test-registry-" + suffix,
+		disk:     "dind-test-disk-" + suffix,
 	}
 	t.Cleanup(func() { env.cleanup(t) })
 
@@ -87,8 +87,8 @@ func NewEnv(t *testing.T) *Env {
 	}
 	mustHostDocker(t, "network", "create", env.network)
 	mustHostDocker(t, "volume", "create", env.disk)
-	mustHostDocker(t, "run", "--rm", "--name", "dind-it-mkfs-"+suffix, "-v", env.disk+":/it-disk", "--entrypoint", "/bin/sh", mkfsImage,
-		"-c", "truncate -s "+diskSize+" /it-disk/disk.img && mkfs.ext4 -q -F /it-disk/disk.img")
+	mustHostDocker(t, "run", "--rm", "--name", "dind-test-mkfs-"+suffix, "-v", env.disk+":/test-disk", "--entrypoint", "/bin/sh", mkfsImage,
+		"-c", "truncate -s "+diskSize+" /test-disk/disk.img && mkfs.ext4 -q -F /test-disk/disk.img")
 	mustHostDocker(t, "run", "-d", "--name", env.registry, "--network", env.network, "--network-alias", "registry", registryImage)
 	return env
 }
@@ -134,12 +134,12 @@ func (env *Env) StartPod(t *testing.T, options PodOptions) *Pod {
 	}
 
 	env.mu.Lock()
-	pod := &Pod{Name: fmt.Sprintf("dind-it-pod-%s-%d", env.suffix, len(env.pods)+1), t: t}
+	pod := &Pod{Name: fmt.Sprintf("dind-test-pod-%s-%d", env.suffix, len(env.pods)+1), t: t}
 	env.pods = append(env.pods, pod)
 	env.mu.Unlock()
 
 	args := []string{"run", "-d", "--privileged", "--name", pod.Name, "--network", env.network, "-p", "127.0.0.1::1300",
-		"--tmpfs", "/var/lib/docker", "-v", env.disk + ":/it-disk", "-e", "IT_DAEMON_JSON=" + daemonJSON}
+		"--tmpfs", "/var/lib/docker", "-v", env.disk + ":/test-disk", "-e", "TEST_DAEMON_JSON=" + daemonJSON}
 	keys := make([]string, 0, len(options.Env))
 	for key := range options.Env {
 		keys = append(keys, key)

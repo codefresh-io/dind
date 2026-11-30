@@ -320,7 +320,7 @@ Prerequisites for `make docker-behaviour` and `make integration`:
 - pull access to the base images in the `Dockerfile`;
 - Go.
 
-The tests build two local images, `dind-cleaner-it:local` and a helper, `dind-it-mkfs:local`. They create resources named `dind-it-*` and remove them afterwards. A full `make integration` run takes about ten minutes.
+The tests build two local images, `dind-test:local` and a helper, `dind-test-mkfs:local`. They create resources named `dind-test-*` and remove them afterwards. A full `make integration` run takes about ten minutes.
 
 Run a subset with `make integration ARGS='-run <regex>'`.
 

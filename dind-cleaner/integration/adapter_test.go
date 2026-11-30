@@ -40,7 +40,7 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 	pod.MustDocker("volume", "create", "unused1")
 	pod.MustDocker("network", "create", "unused-net")
 	pod.MustDocker("run", "--name", "c1", "-v", "named1:/n", "-v", "/anon", busybox, "true")
-	pod.BuildKit("FROM "+busybox+"\nLABEL dind-cleaner.it=adapter\n", "-t", "lbl:1")
+	pod.BuildKit("FROM "+busybox+"\nLABEL dind-cleaner.test=adapter\n", "-t", "lbl:1")
 	pod.BuildKit(blobDockerfile(busybox, 1, 5), "--output", "type=cacheonly")
 
 	busyboxID, err := adapter.ImageID(ctx, busybox)
@@ -123,7 +123,7 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImageID(lbl:1): %v", err)
 	}
-	labelled, err := adapter.ImagesByLabel(ctx, "dind-cleaner.it=adapter")
+	labelled, err := adapter.ImagesByLabel(ctx, "dind-cleaner.test=adapter")
 	if err != nil {
 		t.Fatalf("ImagesByLabel: %v", err)
 	}

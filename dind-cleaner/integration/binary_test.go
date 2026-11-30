@@ -83,8 +83,8 @@ func TestBinaryAgainstDaemon(t *testing.T) {
 	run := startBinary(t, pod, "CLEANER_CHECK_INTERVAL_SECONDS=1 CLEANER_STATE_WRITE_INTERVAL_SECONDS=2", time.Now().Unix())
 	run.waitLog(`msg="cleaner started"`, func(log string) bool { return strings.Contains(log, `msg="cleaner started"`) })
 
-	id := pod.ImportImage("dind-it-binary:1", 1)
-	pod.MustDocker("tag", "dind-it-binary:1", "dind-it-binary:2")
+	id := pod.ImportImage("dind-test-binary:1", 1)
+	pod.MustDocker("tag", "dind-test-binary:1", "dind-test-binary:2")
 	var state struct {
 		Version int                  `json:"version"`
 		Images  map[string]time.Time `json:"images"`

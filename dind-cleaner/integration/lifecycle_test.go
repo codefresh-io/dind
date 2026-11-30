@@ -199,8 +199,8 @@ func TestScenarioShutdownInsideTimeout(t *testing.T) {
 	ref := pod.SeedBusybox()
 	pod.MustDocker("run", "-d", ref, "sleep", "3600")
 	pod.MustDocker("run", ref, "true")
-	pod.MustDocker("network", "create", "it-net")
-	exportImage := pod.ClassicBuild("FROM "+ref+"\nLABEL io.codefresh.operationName=\"Exporting volume data\"\n", "-t", "dind-it-export:1")
+	pod.MustDocker("network", "create", "test-net")
+	exportImage := pod.ClassicBuild("FROM "+ref+"\nLABEL io.codefresh.operationName=\"Exporting volume data\"\n", "-t", "dind-test-export:1")
 	if exportImage == "" {
 		t.Fatal("the labelled build returned no image ID")
 	}
@@ -226,8 +226,8 @@ func TestScenarioShutdownInsideTimeout(t *testing.T) {
 	if _, err := pod2.Docker("image", "inspect", exportImage); err == nil {
 		t.Errorf("the image labelled \"Exporting volume data\" %s survived the shutdown", exportImage)
 	}
-	if _, err := pod2.Docker("network", "inspect", "it-net"); err == nil {
-		t.Error("network it-net survived the shutdown")
+	if _, err := pod2.Docker("network", "inspect", "test-net"); err == nil {
+		t.Error("network test-net survived the shutdown")
 	}
 	statePath := statDir + "/cleaner/state.json"
 	data := pod2.Exec("cat", statePath)
