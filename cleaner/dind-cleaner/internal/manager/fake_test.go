@@ -15,7 +15,6 @@ import (
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
 	"github.com/codefresh-io/dind-cleaner/internal/docker"
 	"github.com/codefresh-io/dind-cleaner/internal/inventory"
-	"github.com/codefresh-io/dind-cleaner/internal/policy"
 	"github.com/codefresh-io/dind-cleaner/internal/report"
 	"github.com/codefresh-io/dind-cleaner/internal/usage"
 )
@@ -191,7 +190,7 @@ func (f *fakeDocker) PruneBuildCache(_ context.Context, o docker.PruneOptions) (
 }
 
 func pruneKey(o docker.PruneOptions) string {
-	return policy.Candidate{Kind: policy.BuildCache, Until: o.Until, All: o.All}.Key()
+	return fmt.Sprintf("build-cache:%t:%s", o.All, stamp(o.Until))
 }
 
 func (f *fakeDocker) PruneNetworks(context.Context) error {

@@ -14,7 +14,7 @@ import (
 // removal. It uses now for every age check: the build-cache candidate's key
 // includes its bound, so one reading keeps a skipped prune skipped.
 func (manager *Manager) sweep(ctx context.Context, now time.Time) {
-	skipped := map[string]bool{}
+	skipped := map[policy.Key]bool{}
 	var snap *inventory.Snapshot
 	for ctx.Err() == nil {
 		var err error
@@ -29,8 +29,7 @@ func (manager *Manager) sweep(ctx context.Context, now time.Time) {
 		if !ok {
 			return
 		}
-		// No pressure is passed, so a build-cache prune has no bound.
-		if err := manager.evict(ctx, c, 1, report.AgeLimit, *snap, policy.Pressure{}, skipped); err != nil {
+		if err := manager.evict(ctx, c, 1, report.AgeLimit, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			return
 		}

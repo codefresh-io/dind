@@ -45,16 +45,12 @@ func (manager *Manager) Startup(ctx context.Context, meta usage.Meta) error {
 }
 
 func (manager *Manager) removeLeftovers(ctx context.Context, snap inventory.Snapshot) {
-	skipped := map[string]bool{}
-	for _, c := range snap.Containers {
-		if !c.Created.Before(manager.podStart) {
-			continue
-		}
+	skipped := map[policy.Key]bool{}
+	for _, leftover := range policy.Leftovers(manager.input(snap)) {
 		if ctx.Err() != nil {
 			return
 		}
-		cand := policy.Candidate{Kind: policy.Container, ID: c.ID, LastUsed: c.Created}
-		if err := manager.evict(ctx, cand, 0, report.Leftover, snap, policy.Pressure{}, skipped); err != nil {
+		if err := manager.evict(ctx, leftover, 0, report.Leftover, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			return
 		}

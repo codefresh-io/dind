@@ -108,7 +108,7 @@ func keys(q []Candidate, now time.Time) []string {
 	out := []string{}
 	for _, c := range q {
 		if c.Kind != BuildCache {
-			out = append(out, c.Key())
+			out = append(out, string(c.Kind)+":"+c.ID)
 			continue
 		}
 		s := "build-cache<" + label(c.Until, now)
@@ -121,21 +121,75 @@ func keys(q []Candidate, now time.Time) []string {
 }
 
 func TestKey(t *testing.T) {
+	batch := Candidate{Kind: BuildCache, Until: T0, LastUsed: at(-5), MaxUsedBytes: 100}
+	sameBatch := Candidate{Kind: BuildCache, Until: T0.In(time.FixedZone("X", 3600)), LastUsed: at(-9), MaxUsedBytes: 7}
 	cases := []struct {
-		c    Candidate
-		want string
+		name string
+		a, b Candidate
+		same bool
 	}{
-		{Candidate{Kind: Image, ID: "sha256:a"}, "image:sha256:a"},
-		{Candidate{Kind: Volume, ID: "v"}, "volume:v"},
-		{Candidate{Kind: Container, ID: "c"}, "container:c"},
-		{Candidate{Kind: BuildCache, Until: T0}, "build-cache:false:2026-11-01T12:00:00Z"},
-		{Candidate{Kind: BuildCache, Until: T0.Add(time.Millisecond).In(time.FixedZone("X", 3600)), All: true},
-			"build-cache:true:2026-11-01T12:00:00.001Z"},
+		{"same image", Candidate{Kind: Image, ID: "x", Tags: []string{"a:1"}}, Candidate{Kind: Image, ID: "x"}, true},
+		{"image and volume of one name", Candidate{Kind: Image, ID: "x"}, Candidate{Kind: Volume, ID: "x"}, false},
+		{"two containers", Candidate{Kind: Container, ID: "c1"}, Candidate{Kind: Container, ID: "c2"}, false},
+		{"one batch, other zone, bound and oldest record", batch, sameBatch, true},
+		{"batches with another until", batch, Candidate{Kind: BuildCache, Until: T0.Add(time.Nanosecond)}, false},
+		{"batches with and without All", batch, Candidate{Kind: BuildCache, Until: T0, All: true}, false},
 	}
 	for _, tc := range cases {
-		if got := tc.c.Key(); got != tc.want {
-			t.Errorf("Key() = %q, want %q", got, tc.want)
+		if got := tc.a.Key() == tc.b.Key(); got != tc.same {
+			t.Errorf("%s: keys equal = %t, want %t", tc.name, got, tc.same)
 		}
+	}
+}
+
+func TestLeftovers(t *testing.T) {
+	in := build(
+		ctrAt("new", "A", "running", at(1), "v1"),
+		ctrAt("old-running", "A", "running", at(-10), "v2", "v3"),
+		ctrAt("at-pod-start", "A", "exited", T0),
+		ctrAt("old-exited", "B", "exited", at(-20)),
+	)
+	want := []Candidate{
+		{Kind: Container, ID: "old-running", LastUsed: at(-10), Volumes: []string{"v2", "v3"}, IsForced: true},
+		{Kind: Container, ID: "old-exited", LastUsed: at(-20), IsForced: true},
+	}
+	if got := Leftovers(in); !reflect.DeepEqual(got, want) {
+		t.Errorf("Leftovers = %+v, want %+v", got, want)
+	}
+}
+
+func TestPruneBoundOnCandidates(t *testing.T) {
+	now := at(30)
+	in := build(img("A", at(-50)), rec("old", at(-40)), rec("new", at(5)), rec("held", at(-45), shared),
+		ctr("c", "X", "exited", "v1"))
+	in.Snapshot.BuildCache[0].Size = 300
+	in.Snapshot.BuildCache[1].Size = 200
+	in.Snapshot.BuildCache[2].Size = 1000
+
+	batches := func(q []Candidate) []int64 {
+		var bounds []int64
+		for _, c := range q {
+			if c.Kind == BuildCache {
+				bounds = append(bounds, c.MaxUsedBytes)
+			}
+		}
+		return bounds
+	}
+	if got, want := batches(Tier1(in, 150)), []int64{350}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Tier1 bounds = %v, want %v", got, want)
+	}
+	if got, want := batches(Tier1(in, 0)), []int64{0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Tier1 bounds with nothing to free = %v, want %v", got, want)
+	}
+	steps := Tier2(in, now, 120)
+	if got, want := batches(steps[0]), []int64{380}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Tier2 bounds = %v, want %v", got, want)
+	}
+	if got, want := batches(Expired(in, now, time.Minute)), []int64{0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Expired bounds = %v, want %v", got, want)
+	}
+	if got, want := steps[1], []string{"v1"}; len(got) != 1 || !reflect.DeepEqual(got[0].Volumes, want) {
+		t.Errorf("Tier2 exited containers = %+v, want one with volumes %v", got, want)
 	}
 }
 
@@ -273,7 +327,7 @@ func TestTier1(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			q := Tier1(tc.in)
+			q := Tier1(tc.in, 0)
 			if got := keys(q, time.Time{}); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("Tier1 = %v, want %v", got, tc.want)
 			}
@@ -374,7 +428,7 @@ func TestTier2(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			steps := Tier2(tc.in, now)
+			steps := Tier2(tc.in, now, 0)
 			for i := range steps {
 				if got := keys(steps[i], now); !reflect.DeepEqual(got, tc.want[i]) {
 					t.Errorf("Tier2[%d] = %v, want %v", i, got, tc.want[i])
@@ -490,8 +544,8 @@ func TestPruneBound(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprint(tc.short), func(t *testing.T) {
-			if got := PruneBound(records, tc.short); got != tc.want {
-				t.Errorf("PruneBound(short %d) = %d, want %d", tc.short, got, tc.want)
+			if got := pruneBound(records, tc.short); got != tc.want {
+				t.Errorf("pruneBound(short %d) = %d, want %d", tc.short, got, tc.want)
 			}
 		})
 	}

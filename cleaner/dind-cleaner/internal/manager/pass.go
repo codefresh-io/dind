@@ -40,7 +40,7 @@ type passResult struct {
 // start of tier 2 and anything the running build has just started using drops
 // out of the queue.
 func (manager *Manager) pass(ctx context.Context) passResult {
-	skipped := map[string]bool{}
+	skipped := map[policy.Key]bool{}
 	tier2 := false
 	var snap *inventory.Snapshot
 	// Tier 2's build-cache batch prunes up to this time and its key includes
@@ -72,7 +72,7 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 		in := manager.input(*snap)
 		res.input = in
 
-		c, ok := first(policy.Tier1(in), skipped)
+		c, ok := first(policy.Tier1(in, p.PruneBytes), skipped)
 		tier, reason := 1, report.BelowMinFree
 		if !ok {
 			if !tier2 {
@@ -82,14 +82,14 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 				}
 				tier2 = true
 			}
-			steps := policy.Tier2(in, start)
+			steps := policy.Tier2(in, start, p.EmergencyPruneBytes)
 			if c, ok = first(slices.Concat(steps[:]...), skipped); !ok {
 				res.outcome = exhausted
 				return res
 			}
 			tier, reason = 2, report.Emergency
 		}
-		if err := manager.evict(ctx, c, tier, reason, *snap, p, skipped); err != nil {
+		if err := manager.evict(ctx, c, tier, reason, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
@@ -122,7 +122,7 @@ func (manager *Manager) input(snap inventory.Snapshot) policy.Input {
 	}
 }
 
-func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate, bool) {
+func first(cands []policy.Candidate, skipped map[policy.Key]bool) (policy.Candidate, bool) {
 	for _, c := range cands {
 		if !skipped[c.Key()] {
 			return c, true
@@ -131,14 +131,11 @@ func first(cands []policy.Candidate, skipped map[string]bool) (policy.Candidate,
 	return policy.Candidate{}, false
 }
 
-// evict removes c and reports it. An image, volume or container is skipped for
-// the rest of the pass after any attempt, so an object Docker reports removed
-// but keeps listing cannot make the pass spin. A build-cache batch is skipped
-// only when its prune fails or deletes nothing: a bounded prune can leave free
-// space just short of the target, and the next prune of the same batch must
-// come before newer items. Each such prune deletes a record, so it cannot
-// spin. The returned error means free space could not be read.
-func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, snap inventory.Snapshot, p policy.Pressure, skipped map[string]bool) error {
+// evict removes c and reports it. Whatever it tries is skipped for the rest
+// of the pass, so an object Docker reports removed but keeps listing cannot
+// make the pass spin. The one exception is a build-cache batch whose prune
+// deleted records. The returned error means free space could not be read.
+func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, skipped map[policy.Key]bool) error {
 	before, err := manager.readDisk()
 	if err != nil {
 		return err
@@ -153,23 +150,25 @@ func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int,
 		FreeBefore: before.FreeBytes,
 		FreeAfter:  before.FreeBytes,
 	}
-	if c.Kind != policy.BuildCache {
-		skipped[c.Key()] = true
-	}
+	skipped[c.Key()] = true
 	if manager.config.DryRun {
 		e.DryRun = true
 		manager.reporter.Evicted(e)
-		skipped[c.Key()] = true
 		return nil
 	}
-	if err := manager.remove(ctx, c, tier, snap, p); err != nil {
+	if err := manager.remove(ctx, c); err != nil {
 		if errors.Is(err, errNothingPruned) {
 			manager.logger.Info("build-cache prune deleted nothing; skipping the batch for this pass", "id", e.ID)
 		} else {
 			manager.logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
 		}
-		skipped[c.Key()] = true
 		return nil
+	}
+	if c.Kind == policy.BuildCache {
+		// A bounded prune can leave free space just short of the target, and
+		// the next prune of the same batch must come before newer items. Each
+		// such prune deletes a record, so the pass cannot spin on it.
+		delete(skipped, c.Key())
 	}
 	if after, err := manager.readDisk(); err != nil {
 		manager.logger.Error("cannot read free space after eviction", "kind", e.Kind, "id", e.ID, "error", err)
@@ -191,27 +190,22 @@ func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int,
 	return nil
 }
 
-func (manager *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap inventory.Snapshot, p policy.Pressure) error {
+func (manager *Manager) remove(ctx context.Context, c policy.Candidate) error {
 	switch c.Kind {
 	case policy.Image:
 		return manager.docker.RemoveImage(ctx, c.ID)
 	case policy.Volume:
 		return manager.docker.RemoveVolume(ctx, c.ID)
 	case policy.Container:
-		// Tier 0 is leftovers from an unclean shutdown, which may still run.
-		return manager.removeContainer(ctx, c.ID, containerVolumes(snap, c.ID), tier == 0)
+		return manager.removeContainer(ctx, c.ID, c.Volumes, c.IsForced)
 	case policy.BuildCache:
 		if c.Until.IsZero() {
 			return errors.New("build-cache candidate has no until bound")
 		}
-		pruneBytes := p.PruneBytes
-		if tier == 2 {
-			pruneBytes = p.EmergencyPruneBytes
-		}
 		deleted, err := manager.docker.PruneBuildCache(ctx, docker.PruneOptions{
 			Until:        c.Until,
 			All:          c.All,
-			MaxUsedBytes: policy.PruneBound(snap.BuildCache, pruneBytes),
+			MaxUsedBytes: c.MaxUsedBytes,
 		})
 		if err != nil {
 			return err
@@ -229,15 +223,6 @@ func (manager *Manager) removeContainer(ctx context.Context, id string, volumes 
 	// all its volumes; its unpinned anonymous ones become candidates later.
 	removeVolumes := !manager.config.KeepVolumes.Match(volumes...)
 	return manager.docker.RemoveContainer(ctx, id, force, removeVolumes)
-}
-
-func containerVolumes(snap inventory.Snapshot, id string) []string {
-	for _, c := range snap.Containers {
-		if c.ID == id {
-			return c.Volumes
-		}
-	}
-	return nil
 }
 
 func evictionID(c policy.Candidate) string {

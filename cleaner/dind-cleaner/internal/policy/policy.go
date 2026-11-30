@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -28,20 +27,39 @@ type Input struct {
 	KeepVolumes config.Patterns
 }
 
+// Candidate is one removal, with everything the removal needs.
 type Candidate struct {
 	Kind     Kind
 	ID       string    // image ID, volume name or container ID; empty for build cache
 	Tags     []string  // images only
 	LastUsed time.Time // build cache: the oldest record in the batch; containers: creation time
-	Until    time.Time // build cache only: prune records last used before this
-	All      bool      // build cache only: include shared and internal records
+
+	// Containers only.
+	Volumes  []string // the volumes it mounts
+	IsForced bool     // remove it even if it is running
+
+	// Build cache only: one prune of a batch of records.
+	Until        time.Time // prune records last used before this
+	All          bool      // include shared and internal records
+	MaxUsedBytes int64     // stop once this much unshared cache is left; 0 prunes the whole batch
 }
 
-func (c Candidate) Key() string {
+// Key identifies a candidate within a pass. A build-cache batch is the same
+// batch whatever its bound.
+type Key struct {
+	Kind          Kind
+	ID            string
+	All           bool
+	UntilUnixNano int64
+}
+
+func (c Candidate) Key() Key {
+	key := Key{Kind: c.Kind, ID: c.ID}
 	if c.Kind == BuildCache {
-		return fmt.Sprintf("%s:%t:%s", BuildCache, c.All, c.Until.UTC().Format(time.RFC3339Nano))
+		key.All = c.All
+		key.UntilUnixNano = c.Until.UnixNano()
 	}
-	return string(c.Kind) + ":" + c.ID
+	return key
 }
 
 type Counts struct{ ImagesInUse, VolumesInUse, BuildCacheInUse, Containers, Pinned, ThisBuild int }
@@ -80,7 +98,7 @@ func recordItem(r inventory.CacheRecord) item {
 }
 
 func containerItem(c inventory.Container) item {
-	return item{cand: Candidate{Kind: Container, ID: c.ID, LastUsed: c.Created}, created: c.Created, id: c.ID}
+	return item{cand: Candidate{Kind: Container, ID: c.ID, LastUsed: c.Created, Volumes: c.Volumes}, created: c.Created, id: c.ID}
 }
 
 type state struct {
@@ -160,14 +178,15 @@ func candidates(items []item) []Candidate {
 
 // collapse turns each run of consecutive cache records in a sorted queue into
 // one build-cache candidate that prunes up to the next image or volume, or up
-// to end when none follows.
-func collapse(items []item, end time.Time, all bool) []Candidate {
+// to end when none follows. batch holds what all these candidates share.
+func collapse(items []item, end time.Time, batch Candidate) []Candidate {
 	out := make([]Candidate, 0, len(items))
 	open := -1
 	for _, it := range items {
 		if it.cand.Kind == BuildCache {
 			if open < 0 {
-				out = append(out, Candidate{Kind: BuildCache, LastUsed: it.cand.LastUsed, All: all})
+				batch.LastUsed = it.cand.LastUsed
+				out = append(out, batch)
 				open = len(out) - 1
 			}
 			continue
@@ -184,12 +203,32 @@ func collapse(items []item, end time.Time, all bool) []Candidate {
 	return out
 }
 
-func Tier1(in Input) []Candidate {
-	anonymous, rest := newState(in).tier1Items()
-	return append(candidates(sorted(anonymous)), collapse(sorted(rest), in.PodStart, false)...)
+// Leftovers returns the containers created before this pod started, in the
+// order Docker lists them. They are what an unclean shutdown left behind and
+// may still run, so their removal is forced.
+func Leftovers(in Input) []Candidate {
+	var out []Candidate
+	for _, c := range in.Snapshot.Containers {
+		if c.Created.Before(in.PodStart) {
+			leftover := containerItem(c).cand
+			leftover.IsForced = true
+			out = append(out, leftover)
+		}
+	}
+	return out
 }
 
-func Tier2(in Input, now time.Time) [3][]Candidate {
+// Tier1 returns the normal eviction queue. A build-cache prune in it is
+// bounded to free pruneBytes; 0 leaves it unbounded.
+func Tier1(in Input, pruneBytes int64) []Candidate {
+	anonymous, rest := newState(in).tier1Items()
+	batch := Candidate{Kind: BuildCache, MaxUsedBytes: pruneBound(in.Snapshot.BuildCache, pruneBytes)}
+	return append(candidates(sorted(anonymous)), collapse(sorted(rest), in.PodStart, batch)...)
+}
+
+// Tier2 returns the three steps of the emergency queue, with its build-cache
+// prunes bounded like Tier1's.
+func Tier2(in Input, now time.Time, pruneBytes int64) [3][]Candidate {
 	s := newState(in)
 	var recreatable, exited, local []item
 	for _, img := range in.Snapshot.Images {
@@ -219,8 +258,9 @@ func Tier2(in Input, now time.Time) [3][]Candidate {
 			exited = append(exited, containerItem(c))
 		}
 	}
+	batch := Candidate{Kind: BuildCache, All: true, MaxUsedBytes: pruneBound(in.Snapshot.BuildCache, pruneBytes)}
 	return [3][]Candidate{
-		collapse(sorted(recreatable), now, true),
+		collapse(sorted(recreatable), now, batch),
 		candidates(sorted(exited)),
 		candidates(sorted(local)),
 	}
@@ -255,7 +295,9 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-func PruneBound(records []inventory.CacheRecord, pruneBytes int64) int64 {
+// pruneBound returns the unshared build cache a prune must leave so that it
+// frees pruneBytes and no more, or 0 for no bound.
+func pruneBound(records []inventory.CacheRecord, pruneBytes int64) int64 {
 	if pruneBytes <= 0 {
 		return 0
 	}
