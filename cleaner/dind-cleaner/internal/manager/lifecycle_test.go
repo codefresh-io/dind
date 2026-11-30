@@ -203,6 +203,25 @@ func TestAgeSweep(t *testing.T) {
 		wantRemovals(t, f, "rm-image:A", "rm-image:C")
 	})
 
+	t.Run("a sweep that cannot list is tried again on the next tick", func(t *testing.T) {
+		m, f, _, clk := newManager(t, sweeping)
+		f.disk.stat.FreeBytes = 900
+		addImage(m, f, "A", T0.Add(-90*time.Hour), 10)
+		f.snapErr = errors.New("docker is down")
+
+		tick(m, clk, 0)
+		wantRemovals(t, f)
+
+		f.snapErr = nil
+		tick(m, clk, 1)
+		wantRemovals(t, f, "rm-image:A")
+		before := count(f.calls, "snapshot")
+		tick(m, clk, 2)
+		if n := count(f.calls, "snapshot") - before; n != 0 {
+			t.Errorf("%d snapshots one second after a sweep that succeeded, want none until the interval has passed", n)
+		}
+	})
+
 	t.Run("off", func(t *testing.T) {
 		m, f, _, clk := newManager(t, func(o *Options) { o.Config.AgeSweepInterval = time.Hour })
 		f.disk.stat.FreeBytes = 900

@@ -131,7 +131,7 @@ Both intervals count from the end of the last pass. It never loops on an empty q
 
 ### Age limit
 
-`CLEANER_MAX_UNUSED_AGE_HOURS` is off by default. When set, a sweep at startup and then every `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` removes tier 1 candidates that have been unused for longer than the limit, whatever the free space. Sweep removals are logged with `reason=age-limit`.
+`CLEANER_MAX_UNUSED_AGE_HOURS` is off by default. When set, a sweep at startup and then every `CLEANER_AGE_SWEEP_INTERVAL_SECONDS` removes tier 1 candidates that have been unused for longer than the limit, whatever the free space. A sweep that cannot list Docker's objects is tried again at the next check. Sweep removals are logged with `reason=age-limit`.
 
 ## Configuration
 

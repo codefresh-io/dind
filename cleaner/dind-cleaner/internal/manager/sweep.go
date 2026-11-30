@@ -14,7 +14,6 @@ import (
 // removal. It uses now for every age check: the build-cache candidate's key
 // includes its bound, so one reading keeps a skipped prune skipped.
 func (m *Manager) sweep(ctx context.Context, now time.Time) {
-	m.lastSweep = now
 	skipped := map[string]bool{}
 	var snap *inventory.Snapshot
 	for ctx.Err() == nil {
@@ -23,6 +22,9 @@ func (m *Manager) sweep(ctx context.Context, now time.Time) {
 			m.d.Logger.Error("cannot list Docker objects", "error", err)
 			return
 		}
+		// The interval counts only from a sweep that could list Docker's
+		// objects; one that could not is tried again on the next tick.
+		m.lastSweep = now
 		c, ok := first(policy.Expired(m.input(*snap), now, m.o.Config.MaxUnusedAge), skipped)
 		if !ok {
 			return
