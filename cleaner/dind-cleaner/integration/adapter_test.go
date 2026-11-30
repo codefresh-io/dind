@@ -142,15 +142,15 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 		t.Error("named1 disappeared although a container mounts it")
 	}
 
-	if err := ad.RemoveContainer(ctx, c1ID, false, false); err != nil {
-		t.Fatalf("RemoveContainer(c1, false, false): %v", err)
+	if err := ad.RemoveContainer(ctx, c1ID, docker.RemoveContainerOptions{}); err != nil {
+		t.Fatalf("RemoveContainer(c1): %v", err)
 	}
 	snap = snapshot(t, ctx, ad)
 	if hasContainer(snap, c1ID) {
 		t.Error("c1 is still listed after RemoveContainer")
 	}
 	if !hasVolume(snap, anon1) {
-		t.Errorf("RemoveContainer without removeVolumes removed the anonymous volume %s", anon1)
+		t.Errorf("RemoveContainer without RemoveVolumes removed the anonymous volume %s", anon1)
 	}
 
 	p.MustDocker("run", "--name", "c2", "-v", "/anon", busybox, "true")
@@ -160,12 +160,12 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 		t.Fatalf("container c2 volumes = %v, want exactly its anonymous volume", c2.Volumes)
 	}
 	anon2 := c2.Volumes[0]
-	if err := ad.RemoveContainer(ctx, c2ID, false, true); err != nil {
-		t.Fatalf("RemoveContainer(c2, false, true): %v", err)
+	if err := ad.RemoveContainer(ctx, c2ID, docker.RemoveContainerOptions{RemoveVolumes: true}); err != nil {
+		t.Fatalf("RemoveContainer(c2, RemoveVolumes): %v", err)
 	}
 	snap = snapshot(t, ctx, ad)
 	if hasVolume(snap, anon2) {
-		t.Errorf("RemoveContainer with removeVolumes left the anonymous volume %s", anon2)
+		t.Errorf("RemoveContainer with RemoveVolumes left the anonymous volume %s", anon2)
 	}
 
 	twoID, err := ad.ImageID(ctx, "two:1")

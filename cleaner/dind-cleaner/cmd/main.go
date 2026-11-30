@@ -50,10 +50,10 @@ Commands:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout))
+	os.Exit(dispatch(os.Args[1:], os.Getenv, os.Stdout))
 }
 
-func run(args []string, getenv func(string) string, stdout io.Writer) int {
+func dispatch(args []string, getenv func(string) string, stdout io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stdout, usageText)
 		return 2
@@ -191,10 +191,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
 	logNotes(logger, notes)
 	statePath := filepath.Join(*statDir, "cleaner", "state.json")
-	log, meta, err := usage.Load(statePath, time.Now())
-	if err != nil {
-		logger.Error("cannot load the usage log; starting empty", "error", err)
-	}
+	usageLog, meta := loadUsage(statePath, logger)
 	client, err := docker.NewClient(cfg.DockerTimeout)
 	if err != nil {
 		logger.Error("cannot create the Docker client", "error", err)
@@ -210,7 +207,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	}, manager.Deps{
 		Docker:   client,
 		Disk:     readDisk,
-		Usage:    log,
+		Usage:    usageLog,
 		Reporter: report.NewLog(logger),
 		Logger:   logger,
 		Now:      time.Now,
@@ -233,7 +230,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		}, tracker.Deps{
 			Source:   client,
 			Resolver: client,
-			Usage:    log,
+			Usage:    usageLog,
 			Logger:   logger,
 			Now:      time.Now,
 		}).Run(ctx)
@@ -245,6 +242,17 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		return 1
 	}
 	return 0
+}
+
+// loadUsage returns the usage log from the state file, or an empty one when
+// the file cannot be used.
+func loadUsage(statePath string, logger *slog.Logger) (*usage.Log, usage.Meta) {
+	usageLog, meta, err := usage.Load(statePath, time.Now())
+	if err != nil {
+		logger.Error("cannot load the usage log; starting empty", "error", err)
+		return usage.New(), usage.Meta{}
+	}
+	return usageLog, meta
 }
 
 type lifecycle interface {

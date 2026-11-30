@@ -180,15 +180,11 @@ func TestLoadUnusable(t *testing.T) {
 			if err == nil {
 				t.Error("err = nil, want error")
 			}
-			if l == nil {
-				t.Fatal("nil Log")
+			if l != nil {
+				t.Errorf("Log = %+v, want nil with the error", l.View())
 			}
 			if meta.Found {
 				t.Errorf("Meta = %+v, want Found false", meta)
-			}
-			v := l.View()
-			if len(v.Images) != 0 || len(v.Volumes) != 0 {
-				t.Errorf("View = %v, want empty", v)
 			}
 		})
 	}

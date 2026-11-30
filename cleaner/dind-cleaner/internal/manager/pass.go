@@ -213,10 +213,12 @@ func (manager *Manager) remove(ctx context.Context, c policy.Candidate) error {
 }
 
 func (manager *Manager) removeContainer(ctx context.Context, id string, volumes []string, force bool) error {
-	// Pinned volumes are never evicted, so a container mounting one keeps
-	// all its volumes; its unpinned anonymous ones become candidates later.
-	removeVolumes := !manager.config.KeepVolumes.Match(volumes...)
-	return manager.docker.RemoveContainer(ctx, id, force, removeVolumes)
+	return manager.docker.RemoveContainer(ctx, id, docker.RemoveContainerOptions{
+		Force: force,
+		// Pinned volumes are never evicted, so a container mounting one keeps
+		// all its volumes; its unpinned anonymous ones become candidates later.
+		RemoveVolumes: !manager.config.KeepVolumes.Match(volumes...),
+	})
 }
 
 func evictionID(c policy.Candidate) string {

@@ -144,7 +144,7 @@ func (s state) volumePinned(v inventory.Volume) bool {
 }
 
 func tier1Record(r inventory.CacheRecord, podStart time.Time) bool {
-	return r.LastUsed.Before(podStart) && !r.InUse && !r.Shared && r.Type != "internal" && r.Type != "frontend"
+	return r.LastUsed.Before(podStart) && !r.InUse && !r.Shared && r.Type != inventory.CacheInternal && r.Type != inventory.CacheFrontend
 }
 
 // tier1Items returns the tier-1-eligible unreferenced anonymous volumes and,
@@ -262,7 +262,7 @@ func Tier2(in Input, now time.Time, pruneBytes int64) []Candidate {
 		}
 	}
 	for _, c := range in.Snapshot.Containers {
-		if c.State == "exited" {
+		if c.State == inventory.ContainerExited {
 			exited = append(exited, containerItem(c))
 		}
 	}

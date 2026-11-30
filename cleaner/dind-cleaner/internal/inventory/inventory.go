@@ -16,6 +16,13 @@ type Volume struct {
 	Anonymous bool
 }
 
+// The build-cache record types that a prune leaves alone unless it is told to
+// take everything, as Docker names them.
+const (
+	CacheInternal = "internal"
+	CacheFrontend = "frontend"
+)
+
 type CacheRecord struct {
 	ID       string
 	Type     string
@@ -25,6 +32,10 @@ type CacheRecord struct {
 	InUse    bool
 	Shared   bool
 }
+
+// ContainerExited is the state of a container that ran and stopped, as Docker
+// names it.
+const ContainerExited = "exited"
 
 type Container struct {
 	ID      string

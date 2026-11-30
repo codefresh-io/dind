@@ -36,12 +36,13 @@ func (manager *Manager) Shutdown(ctx context.Context) {
 // removeAllContainers lists only containers: shutdown has a hard deadline,
 // and the full snapshot would put the image, volume and build-cache listings
 // before the first removal.
-func (manager *Manager) removeAllContainers(ctx context.Context) (removed int) {
+func (manager *Manager) removeAllContainers(ctx context.Context) int {
 	containers, err := manager.docker.Containers(ctx)
 	if err != nil {
 		manager.logger.Error("cannot list containers", "error", err)
 		return 0
 	}
+	removed := 0
 	for _, c := range containers {
 		if ctx.Err() != nil {
 			return removed
@@ -59,12 +60,13 @@ func (manager *Manager) removeAllContainers(ctx context.Context) (removed int) {
 	return removed
 }
 
-func (manager *Manager) removeExportImages(ctx context.Context) (removed int) {
+func (manager *Manager) removeExportImages(ctx context.Context) int {
 	images, err := manager.docker.ImagesByLabel(ctx, exportImagesLabel)
 	if err != nil {
 		manager.logger.Error("cannot list images", "label", exportImagesLabel, "error", err)
 		return 0
 	}
+	removed := 0
 	for _, img := range images {
 		if ctx.Err() != nil {
 			return removed

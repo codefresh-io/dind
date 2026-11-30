@@ -30,7 +30,7 @@ type Source interface {
 // no Docker call to apply, while a container event waits for an inspect. On
 // its own stream a volume's use is recorded at once, so a pass cannot take a
 // volume the running build has just mounted for cache from before the build.
-var liveStreams = [][]string{{"volume"}, {"container", "image"}}
+var liveStreams = [][]string{{docker.EventVolume}, {docker.EventContainer, docker.EventImage}}
 
 // dockerEventBuffer is how many events of all types Docker keeps for replay.
 const dockerEventBuffer = 256
@@ -185,36 +185,36 @@ func (tracker *Tracker) record(ctx context.Context, event docker.Event, logger *
 }
 
 // apply records one event in the usage log. shouldWake is true when the
-// event may have created eviction candidates: container "die" or "destroy".
+// event may have created eviction candidates: a container died or was removed.
 func (tracker *Tracker) apply(ctx context.Context, event docker.Event) (shouldWake bool, err error) {
 	switch event.Type {
-	case "container":
+	case docker.EventContainer:
 		switch event.Action {
-		case "create", "start":
+		case docker.ActionCreate, docker.ActionStart:
 			id, err := tracker.containerImageID(ctx, event)
 			if err != nil {
 				return false, err
 			}
 			tracker.usage.TouchImage(id, event.Time)
-		case "die", "destroy":
+		case docker.ActionDie, docker.ActionDestroy:
 			return true, nil
 		}
-	case "image":
+	case docker.EventImage:
 		switch event.Action {
-		case "pull", "tag", "load", "import", "push", "save":
+		case docker.ActionPull, docker.ActionTag, docker.ActionLoad, docker.ActionImport, docker.ActionPush, docker.ActionSave:
 			id, err := tracker.imageID(ctx, event.ID)
 			if err != nil {
 				return false, err
 			}
 			tracker.usage.TouchImage(id, event.Time)
-		case "delete":
+		case docker.ActionDelete:
 			tracker.usage.DropImage(event.ID)
 		}
-	case "volume":
+	case docker.EventVolume:
 		switch event.Action {
-		case "create", "mount", "unmount":
+		case docker.ActionCreate, docker.ActionMount, docker.ActionUnmount:
 			tracker.usage.TouchVolume(event.ID, event.Time)
-		case "destroy":
+		case docker.ActionDestroy:
 			tracker.usage.DropVolume(event.ID)
 		}
 	}

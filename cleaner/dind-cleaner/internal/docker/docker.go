@@ -8,28 +8,42 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 
 	"github.com/codefresh-io/dind-cleaner/internal/inventory"
 )
 
-type API interface {
-	Snapshot(ctx context.Context) (inventory.Snapshot, error)
-	Containers(ctx context.Context) ([]inventory.Container, error)
-	ContainerImage(ctx context.Context, containerID string) (string, error)
-	ImageID(ctx context.Context, ref string) (string, error)
-	ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error)
-	RemoveImage(ctx context.Context, id string) error
-	RemoveVolume(ctx context.Context, name string) error
-	RemoveContainer(ctx context.Context, id string, force, removeVolumes bool) error
-	PruneBuildCache(ctx context.Context, o PruneOptions) (deleted int, err error)
-	PruneNetworks(ctx context.Context) error
-}
-
 type PruneOptions struct {
 	Until        time.Time
 	All          bool
 	MaxUsedBytes int64
+}
+
+// The event types and actions the cleaner acts on, as Docker names them.
+const (
+	EventContainer = string(events.ContainerEventType)
+	EventImage     = string(events.ImageEventType)
+	EventVolume    = string(events.VolumeEventType)
+
+	ActionCreate  = string(events.ActionCreate)
+	ActionStart   = string(events.ActionStart)
+	ActionDie     = string(events.ActionDie)
+	ActionDestroy = string(events.ActionDestroy)
+	ActionPull    = string(events.ActionPull)
+	ActionTag     = string(events.ActionTag)
+	ActionLoad    = string(events.ActionLoad)
+	ActionImport  = string(events.ActionImport)
+	ActionPush    = string(events.ActionPush)
+	ActionSave    = string(events.ActionSave)
+	ActionDelete  = string(events.ActionDelete)
+	ActionMount   = string(events.ActionMount)
+	ActionUnmount = string(events.ActionUnmount)
+)
+
+type RemoveContainerOptions struct {
+	Force         bool
+	RemoveVolumes bool
 }
 
 type Event struct {
@@ -44,8 +58,6 @@ type Client struct {
 	api     *client.Client
 	timeout time.Duration
 }
-
-var _ API = (*Client)(nil)
 
 func NewClient(timeout time.Duration, opts ...client.Opt) (*Client, error) {
 	api, err := client.New(append([]client.Opt{client.FromEnv}, opts...)...)
@@ -175,10 +187,10 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	return err
 }
 
-func (c *Client) RemoveContainer(ctx context.Context, id string, force, removeVolumes bool) error {
+func (c *Client) RemoveContainer(ctx context.Context, id string, o RemoveContainerOptions) error {
 	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	_, err := c.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{RemoveVolumes: removeVolumes, Force: force})
+	_, err := c.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{RemoveVolumes: o.RemoveVolumes, Force: o.Force})
 	return err
 }
 

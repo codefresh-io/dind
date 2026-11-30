@@ -44,7 +44,7 @@ type fakeDocker struct {
 	disk        *fakeDisk
 }
 
-var _ docker.API = (*fakeDocker)(nil)
+var _ Docker = (*fakeDocker)(nil)
 
 type fakeDisk struct {
 	stat disk.Stat
@@ -77,24 +77,6 @@ func (f *fakeDocker) Containers(context.Context) ([]inventory.Container, error) 
 		return nil, f.snapErr
 	}
 	return slices.Clone(f.snap.Containers), nil
-}
-
-func (f *fakeDocker) ContainerImage(_ context.Context, id string) (string, error) {
-	for _, c := range f.snap.Containers {
-		if c.ID == id {
-			return c.ImageID, nil
-		}
-	}
-	return "", fmt.Errorf("container %s not found", id)
-}
-
-func (f *fakeDocker) ImageID(_ context.Context, ref string) (string, error) {
-	for _, img := range f.snap.Images {
-		if img.ID == ref || slices.Contains(img.Tags, ref) {
-			return img.ID, nil
-		}
-	}
-	return "", fmt.Errorf("image %s not found", ref)
 }
 
 func (f *fakeDocker) ImagesByLabel(_ context.Context, label string) ([]inventory.Image, error) {
@@ -143,9 +125,9 @@ func (f *fakeDocker) RemoveVolume(_ context.Context, name string) error {
 	})
 }
 
-func (f *fakeDocker) RemoveContainer(_ context.Context, id string, force, removeVolumes bool) error {
-	call := fmt.Sprintf("rm-container:%s force=%t", id, force)
-	if !removeVolumes {
+func (f *fakeDocker) RemoveContainer(_ context.Context, id string, o docker.RemoveContainerOptions) error {
+	call := fmt.Sprintf("rm-container:%s force=%t", id, o.Force)
+	if !o.RemoveVolumes {
 		call += " keep-volumes"
 	}
 	return f.remove(call, "container:"+id, func() bool {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,7 +48,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 	plain := writeFile(t, dir, "plain.json", `{"hosts":["unix:///var/run/docker.sock"]}`)
 	out := filepath.Join(dir, "plain-out.json")
 	var stdout bytes.Buffer
-	if code := run(daemonConfig(plain, out), noEnv, &stdout); code != 0 {
+	if code := dispatch(daemonConfig(plain, out), noEnv, &stdout); code != 0 {
 		t.Fatalf("daemon-config = %d, want 0\n%s", code, stdout.String())
 	}
 	data, err := os.ReadFile(out)
@@ -92,7 +93,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 	customer := writeFile(t, dir, "customer.json", customerJSON)
 	out = filepath.Join(dir, "customer-out.json")
 	stdout.Reset()
-	if code := run(daemonConfig(customer, out), noEnv, &stdout); code != 0 {
+	if code := dispatch(daemonConfig(customer, out), noEnv, &stdout); code != 0 {
 		t.Fatalf("daemon-config with customer GC = %d, want 0\n%s", code, stdout.String())
 	}
 	if data, err := os.ReadFile(out); err != nil || string(data) != customerJSON {
@@ -105,7 +106,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 	dryRun := envOf(map[string]string{"CLEANER_DRY_RUN": "1"})
 	out = filepath.Join(dir, "dry-run-out.json")
 	stdout.Reset()
-	if code := run(daemonConfig(plain, out), dryRun, &stdout); code != 0 {
+	if code := dispatch(daemonConfig(plain, out), dryRun, &stdout); code != 0 {
 		t.Fatalf("daemon-config in dry run = %d, want 0\n%s", code, stdout.String())
 	}
 	assertMissing(t, out, "dry run")
@@ -120,7 +121,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 
 	out = filepath.Join(dir, "dry-run-customer-out.json")
 	stdout.Reset()
-	if code := run(daemonConfig(customer, out), dryRun, &stdout); code != 0 {
+	if code := dispatch(daemonConfig(customer, out), dryRun, &stdout); code != 0 {
 		t.Fatalf("daemon-config in dry run with customer GC = %d, want 0\n%s", code, stdout.String())
 	}
 	assertMissing(t, out, "dry run with customer GC")
@@ -131,7 +132,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 	for name, value := range map[string]string{"CLEANER_ENABLED": "false", "DISABLE_CLEANER_AGENT": "1"} {
 		out := filepath.Join(dir, "disabled-out.json")
 		stdout.Reset()
-		if code := run(daemonConfig(plain, out), envOf(map[string]string{name: value}), &stdout); code != 0 {
+		if code := dispatch(daemonConfig(plain, out), envOf(map[string]string{name: value}), &stdout); code != 0 {
 			t.Errorf("daemon-config with %s=%s = %d, want 0\n%s", name, value, code, stdout.String())
 		}
 		assertMissing(t, out, name+"="+value)
@@ -139,14 +140,14 @@ func TestDaemonConfigCommand(t *testing.T) {
 
 	invalid := writeFile(t, dir, "invalid.json", `{"hosts":`)
 	out = filepath.Join(dir, "invalid-out.json")
-	if code := run(daemonConfig(invalid, out), noEnv, &stdout); code != 1 {
+	if code := dispatch(daemonConfig(invalid, out), noEnv, &stdout); code != 1 {
 		t.Errorf("daemon-config with invalid input = %d, want 1", code)
 	}
 	assertMissing(t, out, "invalid input")
 
 	out = filepath.Join(dir, "missing-root-out.json")
 	args := []string{"daemon-config", "--input", plain, "--output", out, "--data-root", filepath.Join(dir, "missing")}
-	if code := run(args, noEnv, &stdout); code != 1 {
+	if code := dispatch(args, noEnv, &stdout); code != 1 {
 		t.Errorf("daemon-config with a missing data root = %d, want 1", code)
 	}
 	assertMissing(t, out, "missing data root")
@@ -158,7 +159,7 @@ func TestRunDisabledExitsZero(t *testing.T) {
 	for _, podStart := range [][]string{{"--pod-start", "1700000000"}, nil, {"--pod-start", "soon"}} {
 		var stdout bytes.Buffer
 		args := append([]string{"run", "--data-root", dataRoot, "--stat-dir", filepath.Join(dataRoot, "dind-volume")}, podStart...)
-		if code := run(args, env, &stdout); code != 0 {
+		if code := dispatch(args, env, &stdout); code != 0 {
 			t.Fatalf("run %q = %d, want 0\n%s", args, code, stdout.String())
 		}
 		if !strings.Contains(stdout.String(), "cleaner is disabled") {
@@ -182,7 +183,7 @@ func TestRunNeedsPodStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout bytes.Buffer
 			args := append([]string{"run", "--data-root", missingRoot}, tc.flag...)
-			if code := run(args, envOf(nil), &stdout); code != 2 {
+			if code := dispatch(args, envOf(nil), &stdout); code != 2 {
 				t.Errorf("run %q = %d, want 2\n%s", args, code, stdout.String())
 			}
 			out := stdout.String()
@@ -218,7 +219,7 @@ func TestFlagErrors(t *testing.T) {
 		{"daemon-config", "--no-such-flag"},
 	} {
 		var stdout bytes.Buffer
-		if code := run(args, envOf(nil), &stdout); code != 2 {
+		if code := dispatch(args, envOf(nil), &stdout); code != 2 {
 			t.Errorf("run %q = %d, want 2\n%s", args, code, stdout.String())
 		}
 		if !strings.Contains(stdout.String(), "Usage: dind-cleaner") {
@@ -230,11 +231,26 @@ func TestFlagErrors(t *testing.T) {
 func TestUnknownCommand(t *testing.T) {
 	for _, args := range [][]string{nil, {"images"}} {
 		var stdout bytes.Buffer
-		if code := run(args, envOf(nil), &stdout); code != 2 {
-			t.Errorf("run(%q) = %d, want 2", args, code)
+		if code := dispatch(args, envOf(nil), &stdout); code != 2 {
+			t.Errorf("dispatch(%q) = %d, want 2", args, code)
 		}
 		if !strings.Contains(stdout.String(), "Usage: dind-cleaner") {
-			t.Errorf("run(%q) printed no usage:\n%s", args, stdout.String())
+			t.Errorf("dispatch(%q) printed no usage:\n%s", args, stdout.String())
 		}
+	}
+}
+
+func TestLoadUsageStartsEmptyOnAnUnusableStateFile(t *testing.T) {
+	path := writeFile(t, t.TempDir(), "state.json", `{"version":`)
+	var logged bytes.Buffer
+	usageLog, meta := loadUsage(path, slog.New(slog.NewTextHandler(&logged, nil)))
+	if usageLog == nil {
+		t.Fatal("no usage log returned for an unusable state file")
+	}
+	if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 || meta.Found {
+		t.Errorf("usage log = %+v, meta = %+v; want an empty log and no state found", view, meta)
+	}
+	if !strings.Contains(logged.String(), "starting empty") {
+		t.Errorf("the failure is not logged:\n%s", logged.String())
 	}
 }

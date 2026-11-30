@@ -54,24 +54,26 @@ func New() *Log {
 	return &Log{images: map[string]time.Time{}, volumes: map[string]time.Time{}}
 }
 
+// Load reads the usage log from the state file at path. A missing file is an
+// empty log, not an error.
 func Load(path string, now time.Time) (*Log, Meta, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return New(), Meta{}, nil
 		}
-		return New(), Meta{}, fmt.Errorf("read usage log %s: %w", path, err)
+		return nil, Meta{}, fmt.Errorf("read usage log %s: %w", path, err)
 	}
 	var sf stateFile
 	if err := json.Unmarshal(data, &sf); err != nil {
-		return New(), Meta{}, fmt.Errorf("parse usage log %s: %w", path, err)
+		return nil, Meta{}, fmt.Errorf("parse usage log %s: %w", path, err)
 	}
 	if sf.Version != stateVersion {
-		return New(), Meta{}, fmt.Errorf("usage log %s: unsupported version %d", path, sf.Version)
+		return nil, Meta{}, fmt.Errorf("usage log %s: unsupported version %d", path, sf.Version)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return New(), Meta{}, fmt.Errorf("stat usage log %s: %w", path, err)
+		return nil, Meta{}, fmt.Errorf("stat usage log %s: %w", path, err)
 	}
 	l := New()
 	maps.Copy(l.images, sf.Images)

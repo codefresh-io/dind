@@ -9,13 +9,26 @@ import (
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
 	"github.com/codefresh-io/dind-cleaner/internal/docker"
+	"github.com/codefresh-io/dind-cleaner/internal/inventory"
 	"github.com/codefresh-io/dind-cleaner/internal/policy"
 	"github.com/codefresh-io/dind-cleaner/internal/report"
 	"github.com/codefresh-io/dind-cleaner/internal/usage"
 )
 
+// Docker is what the manager asks of the Docker adapter.
+type Docker interface {
+	Snapshot(ctx context.Context) (inventory.Snapshot, error)
+	Containers(ctx context.Context) ([]inventory.Container, error)
+	ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error)
+	RemoveImage(ctx context.Context, id string) error
+	RemoveVolume(ctx context.Context, name string) error
+	RemoveContainer(ctx context.Context, id string, o docker.RemoveContainerOptions) error
+	PruneBuildCache(ctx context.Context, o docker.PruneOptions) (deleted int, err error)
+	PruneNetworks(ctx context.Context) error
+}
+
 type Deps struct {
-	Docker   docker.API
+	Docker   Docker
 	Disk     func() (disk.Stat, error)
 	Usage    *usage.Log
 	Reporter report.Reporter
@@ -38,7 +51,7 @@ type Manager struct {
 	statDir    string
 	statePath  string
 
-	docker   docker.API
+	docker   Docker
 	readDisk func() (disk.Stat, error)
 	usage    *usage.Log
 	reporter report.Reporter
