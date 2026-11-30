@@ -1,0 +1,33 @@
+Dockerfile
+  s_34dae121d84554::t_87f6095dc45b2b 2-5,15,19-22,24-36,38-43
+service.yaml
+  s_34dae121d84554::t_87f6095dc45b2b 1
+.github/dependabot.yml
+  s_34dae121d84554::t_87f6095dc45b2b 55
+cleaner/dind-cleaner/go.mod
+  s_34dae121d84554::t_87f6095dc45b2b 3,9,13,18-19,24-30
+  s_34dae121d84554::t_7ce46f52223994 8
+cleaner/dind-cleaner/go.sum
+  s_34dae121d84554::t_308666e90e0234 1-2,15-16,18-19,28-31,36-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1487be5f19e26ff69e82ab9fc2d748af433c2c5d",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_34dae121d84554": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97455095-c26f-411a-9cb1-1636a2b284a2",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
