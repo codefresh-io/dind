@@ -201,20 +201,18 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 
 	evCtx, cancel := context.WithTimeout(ctx, eventWait)
 	defer cancel()
-	stream, errs := ad.Events(evCtx, start, "container", "image")
 	var created *docker.Event
-	for created == nil {
-		select {
-		case ev, ok := <-stream:
-			if !ok {
-				t.Fatalf("event stream ended before a container create event for %s", busybox)
-			}
-			if ev.Type == "container" && ev.Action == "create" && ev.Image == busybox {
-				created = &ev
-			}
-		case err := <-errs:
+	for ev, err := range ad.Events(evCtx, start, "container", "image") {
+		if err != nil {
 			t.Fatalf("event stream failed before a container create event for %s: %v", busybox, err)
 		}
+		if ev.Type == "container" && ev.Action == "create" && ev.Image == busybox {
+			created = &ev
+			break
+		}
+	}
+	if created == nil {
+		t.Fatalf("event stream ended before a container create event for %s", busybox)
 	}
 	if !created.Time.After(start) {
 		t.Errorf("create event time %s is not after the subscription start %s", created.Time, start)

@@ -126,15 +126,57 @@ func TestEventsEndWithoutErrorWhenDockerClosesTheStream(t *testing.T) {
 		_, _ = w.Write([]byte(`{"Type":"container","Action":"start","Actor":{"ID":"c1","Attributes":{"image":"alpine"}},"timeNano":5}` + "\n"))
 	})
 
-	events, errs := c.Events(context.Background(), time.Unix(1, 0), "container", "image")
 	var got []Event
-	for ev := range events {
-		got = append(got, ev)
+	for event, err := range c.Events(context.Background(), time.Unix(1, 0), "container", "image") {
+		if err != nil {
+			t.Fatalf("the sequence yielded %v, want it to end without an error", err)
+		}
+		got = append(got, event)
 	}
 	if len(got) != 1 || got[0].ID != "c1" || got[0].Image != "alpine" {
 		t.Errorf("events = %+v, want the start of c1 with image alpine", got)
 	}
-	if err, ok := <-errs; ok || err != nil {
-		t.Errorf("errs = %v (open %t), want closed without an error", err, ok)
+}
+
+func TestEventsYieldTheErrorThatBreaksTheStream(t *testing.T) {
+	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n" + `{"Type":`))
+	})
+
+	var got []Event
+	var failures []error
+	for event, err := range c.Events(context.Background(), time.Unix(1, 0), "volume") {
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		got = append(got, event)
+	}
+	if len(got) != 1 || got[0].ID != "v1" {
+		t.Errorf("events = %+v, want the mount of v1", got)
+	}
+	if len(failures) != 1 {
+		t.Errorf("errors = %v, want exactly one, after which the sequence ends", failures)
+	}
+}
+
+func TestEventsStopTheRequestWhenTheCallerStopsRanging(t *testing.T) {
+	requestEnded := make(chan struct{})
+	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+		defer close(requestEnded)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+
+	for range c.Events(context.Background(), time.Unix(1, 0), "volume") {
+		break
+	}
+	select {
+	case <-requestEnded:
+	case <-time.After(2 * time.Second):
+		t.Error("the events request is still open after the caller stopped ranging")
 	}
 }

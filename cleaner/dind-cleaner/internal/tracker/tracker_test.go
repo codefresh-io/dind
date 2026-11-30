@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"slices"
 	"strings"
@@ -268,7 +269,7 @@ func (s *fakeSource) replayed() []window {
 	return append([]window(nil), s.windows...)
 }
 
-func (s *fakeSource) Events(ctx context.Context, since time.Time, types ...string) (<-chan docker.Event, <-chan error) {
+func (s *fakeSource) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[docker.Event, error] {
 	stream := strings.Join(types, ",")
 	s.mu.Lock()
 	n := len(s.since[stream])
@@ -282,30 +283,24 @@ func (s *fakeSource) Events(ctx context.Context, since time.Time, types ...strin
 	s.mu.Unlock()
 	s.calls <- struct{}{}
 
-	out := make(chan docker.Event)
-	errs := make(chan error, 1)
-	go func() {
-		defer close(out)
-		defer close(errs)
+	return func(yield func(docker.Event, error) bool) {
 		for _, e := range st.events {
 			if !slices.Contains(types, e.Type) {
 				continue
 			}
-			select {
-			case out <- e:
-			case <-ctx.Done():
+			if ctx.Err() != nil || !yield(e, nil) {
 				return
 			}
 		}
 		if st.block {
 			<-ctx.Done()
+			yield(docker.Event{}, ctx.Err())
 			return
 		}
 		if st.err != nil {
-			errs <- st.err
+			yield(docker.Event{}, st.err)
 		}
-	}()
-	return out, errs
+	}
 }
 
 func (s *fakeSource) sinces(stream string) []time.Time {

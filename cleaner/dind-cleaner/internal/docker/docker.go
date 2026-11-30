@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"iter"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -191,9 +192,10 @@ func (c *Client) PruneNetworks(ctx context.Context) error {
 }
 
 // Events follows the events of the given types. It is not bounded by the
-// call timeout: the stream lives as long as ctx.
-func (c *Client) Events(ctx context.Context, since time.Time, types ...string) (<-chan Event, <-chan error) {
-	return c.stream(ctx, client.EventsListOptions{
+// call timeout: the sequence lasts as long as ctx. When the stream breaks,
+// the sequence yields the error and ends.
+func (c *Client) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[Event, error] {
+	return c.events(ctx, client.EventsListOptions{
 		Since:   stamp(since),
 		Filters: client.Filters{}.Add("type", types...),
 	})
@@ -205,42 +207,35 @@ func (c *Client) Events(ctx context.Context, since time.Time, types ...string) (
 func (c *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, error) {
 	ctx, cancel := c.call(ctx)
 	defer cancel()
-	stream, errs := c.stream(ctx, client.EventsListOptions{Since: stamp(since), Until: stamp(until)})
 	var out []Event
-	for ev := range stream {
-		out = append(out, ev)
-	}
-	if err := <-errs; err != nil {
-		return nil, err
+	for event, err := range c.events(ctx, client.EventsListOptions{Since: stamp(since), Until: stamp(until)}) {
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, event)
 	}
 	return out, nil
 }
 
-// stream closes both channels on every exit path. The end of a bounded
-// request is not an error.
-func (c *Client) stream(ctx context.Context, opts client.EventsListOptions) (<-chan Event, <-chan error) {
-	res := c.api.Events(ctx, opts)
-	out := make(chan Event)
-	errs := make(chan error, 1)
-	go func() {
-		defer close(out)
-		defer close(errs)
+// events yields the events of one request. The end of a bounded request is
+// not an error. The request is cancelled when the caller stops ranging.
+func (c *Client) events(ctx context.Context, opts client.EventsListOptions) iter.Seq2[Event, error] {
+	return func(yield func(Event, error) bool) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		res := c.api.Events(ctx, opts)
 		for {
 			select {
 			case m := <-res.Messages:
-				select {
-				case out <- toEvent(m):
-				case <-ctx.Done():
-					errs <- ctx.Err()
+				if !yield(toEvent(m), nil) {
 					return
 				}
-			case err, ok := <-res.Err:
-				if ok && err != nil && !errors.Is(err, io.EOF) {
-					errs <- err
+			case err := <-res.Err:
+				if err != nil && !errors.Is(err, io.EOF) {
+					yield(Event{}, err)
 				}
 				return
 			}
 		}
-	}()
-	return out, errs
+	}
 }

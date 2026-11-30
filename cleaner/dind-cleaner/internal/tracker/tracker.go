@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"strings"
 	"sync"
@@ -19,7 +20,9 @@ type Resolver interface {
 }
 
 type Source interface {
-	Events(ctx context.Context, since time.Time, types ...string) (<-chan docker.Event, <-chan error)
+	// Events yields the live events of the given types. When the stream
+	// breaks it yields the error and ends.
+	Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[docker.Event, error]
 	Replay(ctx context.Context, since, until time.Time) ([]docker.Event, error)
 }
 
@@ -152,42 +155,25 @@ func (tracker *Tracker) follow(ctx context.Context, since time.Time, types []str
 // consume applies one live stream until it breaks and returns the time of
 // the last event it applied, from which the next connection continues.
 func (tracker *Tracker) consume(ctx context.Context, since time.Time, types []string, logger *slog.Logger) time.Time {
-	streamCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	events, errs := tracker.source.Events(streamCtx, since, types...)
-	for {
-		select {
-		case <-ctx.Done():
-			return since
-		case err, ok := <-errs:
-			if ok && err != nil {
+	for event, err := range tracker.source.Events(ctx, since, types...) {
+		if err != nil {
+			if ctx.Err() == nil {
 				logger.Warn("event stream failed", "error", err)
-			} else {
-				logger.Warn("event stream ended")
 			}
 			return since
-		case event, ok := <-events:
-			if !ok {
-				select {
-				case err := <-errs:
-					if err != nil {
-						logger.Warn("event stream failed", "error", err)
-						return since
-					}
-				default:
-				}
-				logger.Warn("event stream ended")
-				return since
-			}
-			shouldWake := tracker.record(ctx, event, logger)
-			if event.Time.After(since) {
-				since = event.Time
-			}
-			if shouldWake && tracker.wake != nil {
-				tracker.wake()
-			}
+		}
+		shouldWake := tracker.record(ctx, event, logger)
+		if event.Time.After(since) {
+			since = event.Time
+		}
+		if shouldWake && tracker.wake != nil {
+			tracker.wake()
 		}
 	}
+	if ctx.Err() == nil {
+		logger.Warn("event stream ended")
+	}
+	return since
 }
 
 func (tracker *Tracker) record(ctx context.Context, event docker.Event, logger *slog.Logger) (shouldWake bool) {
