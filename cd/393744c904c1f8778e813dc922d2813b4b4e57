@@ -1,0 +1,52 @@
+cleaner/dind-cleaner/internal/manager/shutdown.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 39,45,63,69
+cleaner/dind-cleaner/integration/adapter_test.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 145-146,153,163-164,168
+cleaner/dind-cleaner/cmd/main_test.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 51,96,109,124,135,143,150,162,186,222,234-235,238
+  s_f03e2b02bb7f6c::t_488bee5eb62599 8,242-256
+cleaner/dind-cleaner/internal/docker/docker.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 11,23-48,190,193
+cleaner/dind-cleaner/internal/manager/manager.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 12,18-29,31,54
+cleaner/dind-cleaner/internal/inventory/inventory.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 19-25,36-38
+  s_f03e2b02bb7f6c::t_aea8edf0e0903a 39
+cleaner/dind-cleaner/internal/manager/fake_test.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 47,128-130
+cleaner/dind-cleaner/internal/usage/usage.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 57-58,65,69,72,76
+cleaner/dind-cleaner/internal/manager/pass.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 216-221
+cleaner/dind-cleaner/internal/usage/usage_test.go
+  s_f03e2b02bb7f6c::t_d54e1cb82d061b 183-184
+cleaner/dind-cleaner/internal/policy/policy.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 147,265
+cleaner/dind-cleaner/cmd/main.go
+  s_f03e2b02bb7f6c::t_b61d7eb2701e5f 194,247-255
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 53,56,210,233
+  s_f03e2b02bb7f6c::t_59b0cc07588578 256-257
+cleaner/dind-cleaner/internal/tracker/tracker.go
+  s_f03e2b02bb7f6c::t_ce79b68e34763c 33,188,191,193,199,202,204,210,213,215,217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd393744c904c1f8778e813dc922d2813b4b4e57",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
