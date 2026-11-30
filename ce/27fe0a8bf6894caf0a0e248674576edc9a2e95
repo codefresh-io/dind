@@ -1,0 +1,50 @@
+cleaner/dind-cleaner/internal/manager/startup.go
+  s_f03e2b02bb7f6c::t_3c627f116d2819 94
+cleaner/dind-cleaner/internal/report/report.go
+  s_f03e2b02bb7f6c::t_3c627f116d2819 52,111-116
+cleaner/dind-cleaner/internal/manager/pass_test.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 241
+cleaner/dind-cleaner/internal/policy/pressure.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 23,27
+cleaner/dind-cleaner/internal/manager/fake_test.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 231
+cleaner/dind-cleaner/internal/report/report_test.go
+  s_f03e2b02bb7f6c::t_3c627f116d2819 68
+  s_f03e2b02bb7f6c::t_9d43d9ac9392f1 69
+cleaner/dind-cleaner/internal/manager/manager.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 28,36
+cleaner/dind-cleaner/internal/manager/lifecycle_test.go
+  s_f03e2b02bb7f6c::t_3c627f116d2819 155-157
+cleaner/dind-cleaner/internal/daemonconfig/daemonconfig_test.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 12
+cleaner/dind-cleaner/internal/config/levels_test.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 10-11,18-19,27,32,49,80
+cleaner/dind-cleaner/internal/daemonconfig/daemonconfig.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 29
+cleaner/dind-cleaner/internal/policy/pressure_test.go
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 11-13,20
+cleaner/dind-cleaner/internal/config/levels.go
+  s_f03e2b02bb7f6c::t_3c627f116d2819 12-13,19,30-31,38,68-70
+  s_f03e2b02bb7f6c::t_6a201f32513c5d 32,39-41,59-60,63,67,78,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce27fe0a8bf6894caf0a0e248674576edc9a2e95",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
