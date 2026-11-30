@@ -1,5 +1,4 @@
 TEST_IMAGE ?= dind-test:local
-TEST_MKFS_IMAGE ?= dind-test-mkfs:local
 GO_DIR := dind-cleaner
 
 .PHONY: test lint image docker-behaviour integration
@@ -13,10 +12,9 @@ lint:
 
 image:
 	docker build -t $(TEST_IMAGE) .
-	printf 'FROM $(TEST_IMAGE)\nRUN apk add --no-cache e2fsprogs\n' | docker build -t $(TEST_MKFS_IMAGE) -
 
 docker-behaviour: image
-	cd $(GO_DIR) && DIND_TEST_IMAGE=$(TEST_IMAGE) DIND_TEST_MKFS_IMAGE=$(TEST_MKFS_IMAGE) go test -tags integration -count=1 -timeout 30m -v -run 'TestEnvironment|TestDocker' ./integration/...
+	cd $(GO_DIR) && DIND_TEST_IMAGE=$(TEST_IMAGE) go test -tags integration -count=1 -timeout 30m -v -run 'TestEnvironment|TestDocker' ./integration/...
 
 integration: image
-	cd $(GO_DIR) && DIND_TEST_IMAGE=$(TEST_IMAGE) DIND_TEST_MKFS_IMAGE=$(TEST_MKFS_IMAGE) go test -tags integration -count=1 -timeout 60m -v ./integration/... $(ARGS)
+	cd $(GO_DIR) && DIND_TEST_IMAGE=$(TEST_IMAGE) go test -tags integration -count=1 -timeout 60m -v ./integration/... $(ARGS)

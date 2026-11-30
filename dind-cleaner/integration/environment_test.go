@@ -34,12 +34,11 @@ const fillerMiB = 40
 const DefaultDaemonJSON = `{"hosts":["unix:///var/run/docker.sock","tcp://0.0.0.0:1300"],"storage-driver":"overlay2","insecure-registries":["registry:5000"],"tls":false}`
 
 const (
-	registryImage    = "registry:2"
-	busyboxImage     = "busybox:1.37"
-	defaultMkfsImage = "dind-test-mkfs:local"
-	diskSize         = "1G"
-	podAPITimeout    = 120 * time.Second
-	pollInterval     = 500 * time.Millisecond
+	registryImage = "registry:2"
+	busyboxImage  = "busybox:1.37"
+	diskSize      = "1G"
+	podAPITimeout = 120 * time.Second
+	pollInterval  = 500 * time.Millisecond
 )
 
 const bootstrap = `set -e
@@ -66,10 +65,6 @@ func NewEnv(t *testing.T) *Env {
 	if image == "" {
 		t.Skip("DIND_TEST_IMAGE is not set; run the integration tests with `make integration`")
 	}
-	mkfsImage := os.Getenv("DIND_TEST_MKFS_IMAGE")
-	if mkfsImage == "" {
-		mkfsImage = defaultMkfsImage
-	}
 	suffix := randomSuffix(t)
 	env := &Env{
 		image:    image,
@@ -87,7 +82,7 @@ func NewEnv(t *testing.T) *Env {
 	}
 	mustHostDocker(t, "network", "create", env.network)
 	mustHostDocker(t, "volume", "create", env.disk)
-	mustHostDocker(t, "run", "--rm", "--name", "dind-test-mkfs-"+suffix, "-v", env.disk+":/test-disk", "--entrypoint", "/bin/sh", mkfsImage,
+	mustHostDocker(t, "run", "--rm", "--name", "dind-test-mkfs-"+suffix, "-v", env.disk+":/test-disk", "--entrypoint", "/bin/sh", image,
 		"-c", "truncate -s "+diskSize+" /test-disk/disk.img && mkfs.ext4 -q -F /test-disk/disk.img")
 	mustHostDocker(t, "run", "-d", "--name", env.registry, "--network", env.network, "--network-alias", "registry", registryImage)
 	return env
