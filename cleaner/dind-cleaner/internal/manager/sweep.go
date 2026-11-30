@@ -15,7 +15,7 @@ import (
 func (m *Manager) sweep(ctx context.Context, now time.Time) {
 	m.lastSweep = now
 	skipped := map[string]bool{}
-	for !m.stopped.Load() && ctx.Err() == nil {
+	for ctx.Err() == nil {
 		snap, err := m.d.Docker.Snapshot(ctx)
 		if err != nil {
 			m.d.Logger.Error("cannot list Docker objects", "error", err)

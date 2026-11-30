@@ -50,7 +50,7 @@ func (m *Manager) removeLeftovers(ctx context.Context, snap inventory.Snapshot) 
 		if !c.Created.Before(m.o.PodStart) {
 			continue
 		}
-		if m.stopped.Load() || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		cand := policy.Candidate{Kind: policy.Container, ID: c.ID, LastUsed: c.Created}

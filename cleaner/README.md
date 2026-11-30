@@ -21,14 +21,14 @@ When the pod receives SIGTERM, `run.sh` signals the cleaner and waits for its sh
 
 The shutdown routine:
 
-1. stops evicting after the current removal;
+1. stops evicting at once: a removal in flight is abandoned, though Docker may still complete it;
 2. writes the state file;
 3. removes all containers, forced, with their anonymous volumes;
 4. removes images labelled `io.codefresh.operationName=Exporting volume data` (unless pinned);
 5. prunes unused networks;
 6. logs the end summary.
 
-Before removing containers it lists only containers, so no slow listing stands between SIGTERM and the first removal. It stops when the timeout expires, whatever is left. It does not run an eviction pass. The loop has kept headroom all along, and the next pod's startup finishes anything that was interrupted.
+Before removing containers it lists only containers, so no slow listing stands between SIGTERM and the first removal. The timeout counts from the start of the routine, so a slow removal that was in flight does not use it up. The routine stops when the timeout expires, whatever is left. It does not run an eviction pass. The loop has kept headroom all along, and the next pod's startup finishes anything that was interrupted.
 
 The startup routine:
 

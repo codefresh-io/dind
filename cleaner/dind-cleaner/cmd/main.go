@@ -27,7 +27,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 
@@ -216,32 +215,15 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		Now:      time.Now,
 	})
 
-	hard, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// Only serve calls Startup, Tick and Shutdown, so they never overlap: the
-	// signal goroutine just stops the manager, arms the deadline and lets
-	// serve leave after the current step.
-	term := make(chan struct{})
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(signals)
-	go func() {
-		select {
-		case <-signals:
-		case <-hard.Done():
-			return
-		}
-		m.Stop()
-		time.AfterFunc(cfg.ShutdownTimeout, cancel)
-		close(term)
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 
 	covered := podStart
 	if meta.SamePod(podStart) {
 		covered = meta.Written
 	}
 	track := func(ready func()) {
-		tracker.Run(hard, client, log, client, tracker.Options{
+		tracker.Run(ctx, client, log, client, tracker.Options{
 			PodStart: podStart,
 			Covered:  covered,
 			Retry:    cfg.EventsRetryInterval,
@@ -253,7 +235,11 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	}
 	ticker := time.NewTicker(cfg.CheckInterval)
 	defer ticker.Stop()
-	return serve(hard, m, track, meta, term, ticker.C, logger)
+	if err := serve(ctx, m, track, meta, ticker.C, cfg.ShutdownTimeout); err != nil {
+		logger.Error("startup failed", "error", err)
+		return 1
+	}
+	return 0
 }
 
 type lifecycle interface {
@@ -264,36 +250,32 @@ type lifecycle interface {
 
 // serve starts the tracker and runs the startup routine only once the
 // tracker's catch-up is complete, so the startup sweep and every pass see the
-// uses made in this pod before the cleaner started. Termination at any point
-// runs the shutdown routine.
-func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usage.Meta, term <-chan struct{}, ticks <-chan time.Time, logger *slog.Logger) int {
+// uses made in this pod before the cleaner started. ctx ends on termination,
+// which abandons a removal in flight; the shutdown routine then runs under
+// its own deadline, so that removal cannot use the deadline up. The returned
+// error is a startup failure, after which nothing else runs.
+func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usage.Meta, ticks <-chan time.Time, shutdownTimeout time.Duration) error {
 	ready := make(chan struct{})
-	var once sync.Once
-	go track(func() { once.Do(func() { close(ready) }) })
+	go track(func() { close(ready) })
 	select {
 	case <-ready:
-	case <-term:
-		m.Shutdown(ctx)
-		return 0
+		if err := m.Startup(ctx, meta); err != nil && ctx.Err() == nil {
+			return err
+		}
+		for ctx.Err() == nil {
+			m.Tick(ctx)
+			select {
+			case <-ctx.Done():
+			case <-ticks:
+			}
+		}
+	case <-ctx.Done():
 	}
 
-	if err := m.Startup(ctx, meta); err != nil {
-		logger.Error("startup failed", "error", err)
-		return 1
-	}
-	for {
-		select {
-		case <-term:
-			m.Shutdown(ctx)
-			return 0
-		default:
-		}
-		m.Tick(ctx)
-		select {
-		case <-term:
-		case <-ticks:
-		}
-	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	m.Shutdown(shutdownCtx)
+	return nil
 }
 
 func parsePodStart(value string) (time.Time, error) {

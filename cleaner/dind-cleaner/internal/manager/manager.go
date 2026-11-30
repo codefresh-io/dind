@@ -35,8 +35,7 @@ type Manager struct {
 	o Options
 	d Deps
 
-	woken   atomic.Bool
-	stopped atomic.Bool
+	woken atomic.Bool
 
 	idle bool
 	// lastPass is the pass that entered or renewed idle. lastBelowEmergency is
@@ -56,8 +55,6 @@ func New(o Options, d Deps) *Manager {
 }
 
 func (m *Manager) Wake() { m.woken.Store(true) }
-
-func (m *Manager) Stop() { m.stopped.Store(true) }
 
 func (m *Manager) Tick(ctx context.Context) {
 	stat, err := m.d.Disk()

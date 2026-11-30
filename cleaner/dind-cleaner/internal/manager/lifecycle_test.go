@@ -225,15 +225,10 @@ func TestAgeSweep(t *testing.T) {
 		f.snap.BuildCache = []inventory.CacheRecord{
 			{ID: "r", Type: "regular", Size: 300, Created: T0.Add(-80 * time.Hour), LastUsed: T0.Add(-80 * time.Hour)},
 		}
-		// stops a sweep that would otherwise never end, so a regression fails instead of hanging
-		attempts := 0
-		f.onRemove = func() {
-			if attempts++; attempts > 10 {
-				m.Stop()
-			}
-		}
 
-		startup(t, m, usage.Meta{})
+		if err := m.Startup(endedAfter(t, f, 10), usage.Meta{}); err != nil {
+			t.Fatalf("Startup: %v", err)
+		}
 
 		var prunes []string
 		for _, c := range f.calls {
@@ -246,14 +241,15 @@ func TestAgeSweep(t *testing.T) {
 		}
 	})
 
-	t.Run("stop", func(t *testing.T) {
+	t.Run("termination", func(t *testing.T) {
 		m, f, _, _ := newManager(t, sweeping)
 		f.disk.stat.FreeBytes = 900
 		addImage(m, f, "A", T0.Add(-90*time.Hour), 10)
 		addImage(m, f, "B", T0.Add(-80*time.Hour), 10)
-		f.onRemove = m.Stop
 
-		startup(t, m, usage.Meta{})
+		if err := m.Startup(endedAfter(t, f, 0), usage.Meta{}); err != nil {
+			t.Fatalf("Startup: %v", err)
+		}
 
 		wantRemovals(t, f, "rm-image:A")
 	})

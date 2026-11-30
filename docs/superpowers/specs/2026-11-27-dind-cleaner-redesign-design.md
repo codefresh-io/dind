@@ -207,7 +207,7 @@ With that rule BuildKit removes only as much build cache as needed, and only if 
 
 On SIGTERM the cleaner:
 
-1. stops evicting after the current removal;
+1. stops evicting at once: a removal in flight is abandoned, though Docker may still complete it;
 2. writes the state file;
 3. removes all containers, forced, with their anonymous volumes;
 4. removes images labelled `io.codefresh.operationName=Exporting volume data`, as the old cleaner did, since they are temporary by definition;
@@ -352,3 +352,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-28: open decision: the `+ 2` second margin and the 0.1-second poll in `run.sh` are hard-coded. The user will decide later whether they become variables.
 - 2026-11-30: `run.sh` checks the effective config with `dockerd --validate` and uses the original file when `dockerd` rejects it. The pull-request review found that a rejected effective config was retried forever, so the pod never got a daemon. The check does not catch a rule that BuildKit rejects only when the daemon starts. Decided by the user.
 - 2026-11-30: dry run changes nothing but the state file. The pull-request review found that it still replaced Docker's default builder GC with the backstop, which is inert above half the emergency level, and still deleted the old cleaner's files. In dry run `daemon-config` now writes no effective config and logs the `builder.gc` section it would add, and the startup routine logs the old files it would delete. A real run logs the added section too. Decided by the user.
+- 2026-11-30: on SIGTERM a removal in flight is abandoned, and the shutdown routine runs under its own deadline, which starts with the routine. The pull-request review found that a slow prune or image removal in flight at SIGTERM could use up the whole budget, so that the routine removed no container. Startup, the ticks and the tracker now run under one context that ends on SIGTERM; the manager's stop flag is gone. Decided by the user.

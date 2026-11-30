@@ -45,8 +45,28 @@ func addImage(m *Manager, f *fakeDocker, id string, usedAt time.Time, freed int6
 
 // tick runs the Tick at the given second, counted from the first Tick at T0 + 1m.
 func tick(m *Manager, clk *clock, second int) {
+	tickCtx(context.Background(), m, clk, second)
+}
+
+func tickCtx(ctx context.Context, m *Manager, clk *clock, second int) {
 	clk.t = T0.Add(time.Minute + time.Duration(second)*time.Second)
-	m.Tick(context.Background())
+	m.Tick(ctx)
+}
+
+// endedAfter returns a context that ends once more than n removals were
+// attempted. With a large n it stops a pass or sweep that would otherwise
+// never end, so a regression fails instead of hanging.
+func endedAfter(t *testing.T, f *fakeDocker, n int) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	attempts := 0
+	f.onRemove = func() {
+		if attempts++; attempts > n {
+			cancel()
+		}
+	}
+	return ctx
 }
 
 func wantRemovals(t *testing.T, f *fakeDocker, want ...string) {
@@ -117,15 +137,8 @@ func TestPassEndsWhenARemovedObjectStaysListed(t *testing.T) {
 				addImage(m, f, "L", at(0.5), 300)
 			}
 			f.stillListed = map[string]bool{tc.key: true}
-			// stops a pass that would otherwise never end, so a regression fails instead of hanging
-			attempts := 0
-			f.onRemove = func() {
-				if attempts++; attempts > 10 {
-					m.Stop()
-				}
-			}
 
-			tick(m, clk, 0)
+			tickCtx(endedAfter(t, f, 10), m, clk, 0)
 
 			wantRemovals(t, f, tc.want...)
 		})
@@ -312,17 +325,28 @@ func TestDryRunRemovesNothing(t *testing.T) {
 	}
 }
 
-func TestStopEndsPassAfterCurrentRemoval(t *testing.T) {
+func TestTerminationEndsPassAtTheRemovalInFlight(t *testing.T) {
 	m, f, _, clk := newManager(t, nil)
 	f.disk.stat.FreeBytes = 100
 	addImage(m, f, "A", at(-50), 10)
 	addImage(m, f, "B", at(-40), 10)
 	addImage(m, f, "C", at(-30), 10)
-	f.onRemove = m.Stop
 
-	tick(m, clk, 0)
+	tickCtx(endedAfter(t, f, 0), m, clk, 0)
 
 	wantRemovals(t, f, "rm-image:A")
+}
+
+func TestNoPassAfterTermination(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	f.disk.stat.FreeBytes = 150
+	addImage(m, f, "A", at(-50), 100)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tickCtx(ctx, m, clk, 0)
+
+	wantRemovals(t, f)
 }
 
 // newIdle sets up 150 bytes free with nothing evictable: image U is held by a running container.
@@ -440,15 +464,8 @@ func TestPassTerminatesWithAdvancingClock(t *testing.T) {
 	f.snap.BuildCache = []inventory.CacheRecord{
 		{ID: "r", Type: "regular", Size: 300, Created: at(0.5), LastUsed: at(0.5), Shared: true},
 	}
-	// stops a pass that would otherwise never end, so a regression fails instead of hanging
-	attempts := 0
-	f.onRemove = func() {
-		if attempts++; attempts > 10 {
-			m.Stop()
-		}
-	}
 
-	tick(m, clk, 0)
+	tickCtx(endedAfter(t, f, 10), m, clk, 0)
 
 	prunes := 0
 	for _, c := range f.calls {
@@ -511,30 +528,15 @@ func TestTickSurvivesDiskError(t *testing.T) {
 	wantRemovals(t, f, "rm-image:A")
 }
 
-func TestWakeAndStopFromOtherGoroutines(t *testing.T) {
-	t.Run("stop", func(t *testing.T) {
-		m, f, _, clk := newManager(t, nil)
-		f.disk.stat.FreeBytes = 150
-		addImage(m, f, "A", at(-50), 100)
-		var wg sync.WaitGroup
-		wg.Go(m.Stop)
-		wg.Wait()
+func TestWakeFromAnotherGoroutine(t *testing.T) {
+	m, f, _, clk := newIdle(t)
+	tick(m, clk, 0)
+	addImage(m, f, "A", at(-50), 10)
+	var wg sync.WaitGroup
+	wg.Go(m.Wake)
+	wg.Wait()
 
-		tick(m, clk, 0)
+	tick(m, clk, 1)
 
-		wantRemovals(t, f)
-	})
-
-	t.Run("wake", func(t *testing.T) {
-		m, f, _, clk := newIdle(t)
-		tick(m, clk, 0)
-		addImage(m, f, "A", at(-50), 10)
-		var wg sync.WaitGroup
-		wg.Go(m.Wake)
-		wg.Wait()
-
-		tick(m, clk, 1)
-
-		wantRemovals(t, f, "rm-image:A")
-	})
+	wantRemovals(t, f, "rm-image:A")
 }

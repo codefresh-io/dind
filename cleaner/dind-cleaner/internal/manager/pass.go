@@ -42,7 +42,7 @@ func (m *Manager) pass(ctx context.Context) passResult {
 	start := m.d.Now()
 	var res passResult
 	for {
-		if m.stopped.Load() || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			res.outcome = stopped
 			return res
 		}
