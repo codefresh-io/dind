@@ -1,0 +1,24 @@
+dind-cleaner/integration/environment_test.go
+  s_68169885adf659::t_fc61d37ed3ddaa 57-59,87-95,119-121,164-171,173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4ed007edbfb4777fc45b1ae1ed12077b35d60f9",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_68169885adf659": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "191e40e0-d392-44a7-baa1-c783e4b8c271",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
