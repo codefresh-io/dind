@@ -192,6 +192,8 @@ The root reserve is added because BuildKit counts it as free space (ext4 keeps 5
 
 With that rule BuildKit removes only as much build cache as needed, and only if free space, on the cleaner's basis, falls below half the emergency level, which should happen only if the cleaner is dead or cannot keep up.
 
+The single rule replaces all of Docker's default rules, among them the one that removes cache mounts, local sources and git checkouts unused for 48 hours. That follows from "nothing expires while there is room": those records now stay until space is needed.
+
 `maxUsedSpace` is there only to keep the rule inert above that level. BuildKit's source shows that with `minFreeSpace` alone, every GC run still removes one record, and removes every unused record when no unshared ones exist. This comes from reading the source, so an integration test must confirm it.
 
 ### Startup routine
@@ -371,3 +373,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: the cleaner keeps computing the bound of a build-cache prune. The pull-request review suggested BuildKit's own `minFreeSpace` in its place; that comes from reading source and changes a behaviour a fact test pins, so it is recorded under Follow-ups. Decided by the user.
 - 2026-11-30: open decision: on `local` the node agent deletes idle volumes at the level where the cleaner starts evicting, so the cleaner trims running builds' cache first. The pull-request review found it while checking `dind-volume-utils`; it is not a regression. It is recorded under Follow-ups, and the user will decide later what to advise operators. Decided by the user.
 - 2026-11-30: the stage-2 metrics include the time spent below the emergency level. The pull-request review pointed out that a build that fills the volume itself runs between the emergency level and the tier-2 target, which is where a no-space report after release would most likely come from. The behaviour is as designed and unchanged. Decided by the user.
+- 2026-11-30: the README and this document say that the backstop replaces Docker's default rule for cache mounts, local sources and git checkouts unused for 48 hours. The behaviour is unchanged; the pull-request review asked for it to be stated. Decided by the user.

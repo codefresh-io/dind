@@ -223,6 +223,8 @@ Otherwise `daemon-config` adds one rule:
 
 With this rule BuildKit removes build cache only if free space, as `df` shows it, falls below half the emergency level. That should happen only if the cleaner is not running or cannot keep up.
 
+The rule replaces all of Docker's default rules. One of them removes cache mounts, local sources and git checkouts that were unused for 48 hours. With the backstop that rule is not in effect: these records stay until space is needed, like any other build cache.
+
 ## Reading the log
 
 The cleaner logs to stdout, one line per event. Each line starts with `time=` and `level=`, and carries `component=dind-cleaner` right after `msg`. The examples below leave out `time=` and `component=`. `last_used` is in UTC.
