@@ -1,0 +1,48 @@
+cleaner/dind-cleaner/integration/facts_test.go
+  s_f03e2b02bb7f6c::t_98e0be526d9395 24
+cleaner/dind-cleaner/integration/binary_test.go
+  s_f03e2b02bb7f6c::t_98e0be526d9395 32,77,120
+cleaner/dind-cleaner/internal/config/config.go
+  s_f03e2b02bb7f6c::t_cb8117eed59ce0 40,64-65,85,128-129,133-134
+cleaner/dind-cleaner/integration/smoke_test.go
+  s_f03e2b02bb7f6c::t_98e0be526d9395 13
+cleaner/dind-cleaner/cmd/main_test.go
+  s_f03e2b02bb7f6c::t_98e0be526d9395 132
+cleaner/README.md
+  s_f03e2b02bb7f6c::t_98e0be526d9395 158,160
+cleaner/dind-cleaner/integration/eviction_test.go
+  s_f03e2b02bb7f6c::t_98e0be526d9395 375
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-comparison.md
+  s_f03e2b02bb7f6c::t_3adad998521471 74
+  s_f03e2b02bb7f6c::t_98e0be526d9395 71-73
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_f03e2b02bb7f6c::t_98e0be526d9395 259,273,308,368
+cleaner/dind-cleaner/internal/config/levels.go
+  s_f03e2b02bb7f6c::t_cb8117eed59ce0 131-134,150,157-159,162,164
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_f03e2b02bb7f6c::t_1fb63f53680530 305-315,317-318,320-331
+  s_f03e2b02bb7f6c::t_9b57b300258b08 221-223
+cleaner/dind-cleaner/integration/lifecycle_test.go
+  s_f03e2b02bb7f6c::t_3f9e5fa46756c4 135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3bbe7c8db890a8d5e2d2fc68cd45f6a3a6ff79f7",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
