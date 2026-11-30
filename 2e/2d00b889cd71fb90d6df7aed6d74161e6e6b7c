@@ -1,0 +1,37 @@
+cleaner/dind-cleaner/.golangci.yml
+  s_f03e2b02bb7f6c::t_a4d17f41d09916 16-21
+  s_f03e2b02bb7f6c::t_5b2410cea23fb3 1-15
+cleaner/dind-cleaner/integration/lifecycle_test.go
+  s_f03e2b02bb7f6c::t_a4d17f41d09916 21,24,73,163,178,194
+cleaner/dind-cleaner/internal/docker/docker_test.go
+  s_f03e2b02bb7f6c::t_a4d17f41d09916 174-177
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_f03e2b02bb7f6c::t_a4d17f41d09916 52-53
+Makefile
+  s_f03e2b02bb7f6c::t_6902c41a68c6fd 5,11-13
+cleaner/README.md
+  s_f03e2b02bb7f6c::t_63fb39e2a2c02e 325
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_f03e2b02bb7f6c::t_2d2a607d5acc5b 320,378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2e2d00b889cd71fb90d6df7aed6d74161e6e6b7c",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
