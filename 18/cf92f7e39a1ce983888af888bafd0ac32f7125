@@ -1,0 +1,36 @@
+cleaner/dind-cleaner/internal/policy/policy.go
+  s_37080b0583cdc5::t_61e1a5ab7ae2d0 258-259,268
+cleaner/dind-cleaner/internal/manager/pass_test.go
+  s_37080b0583cdc5::t_61e1a5ab7ae2d0 210-227
+cleaner/dind-cleaner/internal/policy/pressure.go
+  s_37080b0583cdc5::t_61e1a5ab7ae2d0 11-18,32-33,41-48
+cleaner/dind-cleaner/internal/policy/pressure_test.go
+  s_37080b0583cdc5::t_61e1a5ab7ae2d0 39,45,51,57,60,63,66,69-81
+cleaner/dind-cleaner/internal/manager/pass.go
+  s_37080b0583cdc5::t_61e1a5ab7ae2d0 198,200,205
+cleaner/README.md
+  s_37080b0583cdc5::t_00ca150184393f 128
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_37080b0583cdc5::t_630dbbd8897ece 163,362
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "18cf92f7e39a1ce983888af888bafd0ac32f7125",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_37080b0583cdc5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "364fb1cf-bdd0-4ce4-a880-fa3571c4bce3",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
