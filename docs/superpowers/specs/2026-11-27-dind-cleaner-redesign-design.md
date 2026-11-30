@@ -228,7 +228,7 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
+| `CLEANER_DISABLED` | `false` | `true` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
 | `CLEANER_DRY_RUN` | `false` | Log intended removals only. Nothing else changes: no effective `daemon.json`, no old files deleted. |
 | `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size with a unit, for example `5GB`. A bare number is invalid. |
 | `CLEANER_SPACE_TARGET_FREE` | `25%` | |
@@ -256,7 +256,9 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 
 Interval and timeout variables carry their unit in the name. All of them are whole seconds and must be at least `1`; any other value falls back to the default with a log line.
 
-**The old cleaner's variables** are not read: `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT`, `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD` and `VOLUMES_RETAIN_PERIOD`. The cleaner neither maps them to the new variables nor mentions them in its log. The image is released only together with the chart, which sets the new variables in its default values and documents the change for customers who had set the old ones. `CLEANER_DRY_RUN` keeps its name; any non-empty value other than `false` or `0` enables it.
+**The old cleaner's variables** are not read: `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT`, `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD` and `VOLUMES_RETAIN_PERIOD`. The cleaner neither maps them to the new variables nor mentions them in its log. The image is released only together with the chart, which sets the new variables in its default values and documents the change for customers who had set the old ones. `CLEANER_DRY_RUN` keeps its name.
+
+**Switches.** `CLEANER_DISABLED` and `CLEANER_DRY_RUN` are the two boolean variables. A boolean is never on by default, so the cleaner's switch is named for turning it off. Each is on for any non-empty value other than `false` or `0`, ignoring case and surrounding spaces.
 
 ### Reporting
 
@@ -365,4 +367,5 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: the README and this document say that the backstop replaces Docker's default rule for cache mounts, local sources and git checkouts unused for 48 hours. The behaviour is unchanged; the pull-request review asked for it to be stated. Decided by the user.
 - 2026-12-01: the state file's temporary file has a fixed name. The pull-request review found that each write used a new random name, so a cleaner killed between creating the file and renaming it left a file on the persistent volume that nothing removed. Writes are serialized, so one name is enough, and the next write replaces a leftover. Decided by the user.
 - 2026-12-01: the linter runs locally, not yet in CI. The pull-request review asked for a `golangci-lint` step in the unit-test workflow. The module now has a `.golangci.yml` (the default linters plus `revive`, `gocritic`, `unparam` and `predeclared`) and `make lint`, and passes them; the workflow step is left to the CI work and listed under Follow-ups. Decided by the user.
-- 2026-12-01: the cleaner does not read the old cleaner's variables. As approved, `DISK_USAGE_THRESHOLD` and `INODES_USAGE_THRESHOLD` were mapped to levels, `DISABLE_CLEANER_AGENT` without `CLEAN_DOCKER` turned the cleaner off, the others were ignored, and one log line reported all of them. The image is only ever released with the chart, which sets the new variables by default and documents the change, so that handling could never apply; and once the chart stops setting `CLEAN_DOCKER`, the off switch would have turned the whole cleaner off for someone who had only disabled the old mid-run agent. All of it is removed, with no log line. An unrecognized `CLEANER_ENABLED` value leaves the cleaner on. Decided by the user, variable by variable.
+- 2026-12-01: the cleaner does not read the old cleaner's variables. As approved, `DISK_USAGE_THRESHOLD` and `INODES_USAGE_THRESHOLD` were mapped to levels, `DISABLE_CLEANER_AGENT` without `CLEAN_DOCKER` turned the cleaner off, the others were ignored, and one log line reported all of them. The image is only ever released with the chart, which sets the new variables by default and documents the change, so that handling could never apply; and once the chart stops setting `CLEAN_DOCKER`, the off switch would have turned the whole cleaner off for someone who had only disabled the old mid-run agent. All of it is removed, with no log line. Decided by the user, variable by variable.
+- 2026-12-01: the switch that turns the cleaner off is `CLEANER_DISABLED`, off by default; `CLEANER_ENABLED`, on by default, is gone and is not read. A boolean variable must not be true by default. It is parsed like `CLEANER_DRY_RUN`: any non-empty value other than `false` or `0` turns it on, so the note for an unrecognized value is gone too. The parsing rule was chosen by the builder to match the other switch; the name was decided by the user.

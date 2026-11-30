@@ -10,8 +10,8 @@ import (
 )
 
 type Config struct {
-	IsEnabled bool
-	IsDryRun  bool
+	IsDisabled bool
+	IsDryRun   bool
 
 	Space  Levels
 	Inodes Levels
@@ -41,7 +41,8 @@ var (
 func Load(getenv func(string) string) (Config, []string) {
 	loader := envLoader{getenv: getenv}
 	config := Config{
-		IsDryRun:            loader.isDryRun(),
+		IsDisabled:          loader.isOn("CLEANER_DISABLED"),
+		IsDryRun:            loader.isOn("CLEANER_DRY_RUN"),
 		KeepImages:          parsePatterns(getenv("CLEANER_KEEP_IMAGES")),
 		KeepVolumes:         parsePatterns(getenv("CLEANER_KEEP_VOLUMES")),
 		MaxUnusedAge:        loader.maxUnusedAge(),
@@ -59,7 +60,6 @@ func Load(getenv func(string) string) (Config, []string) {
 			loader.notef("CLEANER_KEEP_IMAGES pattern %q has no tag, digest or *, so it matches no image; use %q to pin every tag", pattern, pattern+":*")
 		}
 	}
-	config.IsEnabled = loader.isEnabled()
 	config.Space = loader.levels(levelVars{
 		resource: "space",
 		prefix:   "CLEANER_SPACE",
@@ -114,22 +114,12 @@ func (loader *envLoader) maxUnusedAge() time.Duration {
 	return time.Duration(hours) * time.Hour
 }
 
-func (loader *envLoader) isDryRun() bool {
-	switch strings.ToLower(strings.TrimSpace(loader.getenv("CLEANER_DRY_RUN"))) {
+// isOn reads a switch. It is on for any non-empty value other than "false"
+// and "0", so every switch is off when unset.
+func (loader *envLoader) isOn(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(loader.getenv(name))) {
 	case "", "0", "false":
 		return false
 	}
-	return true
-}
-
-func (loader *envLoader) isEnabled() bool {
-	value := loader.getenv("CLEANER_ENABLED")
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", "true", "1":
-		return true
-	case "false", "0":
-		return false
-	}
-	loader.notef("CLEANER_ENABLED=%q is not recognized; the cleaner stays enabled", value)
 	return true
 }

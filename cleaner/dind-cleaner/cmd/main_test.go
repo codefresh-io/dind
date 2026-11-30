@@ -129,7 +129,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 		t.Errorf("dry-run stdout must mention the customer's GC rules without showing them:\n%s", stdout.String())
 	}
 
-	for name, value := range map[string]string{"CLEANER_ENABLED": "false"} {
+	for name, value := range map[string]string{"CLEANER_DISABLED": "true"} {
 		out := filepath.Join(dir, "disabled-out.json")
 		stdout.Reset()
 		if code := dispatch(daemonConfig(plain, out), envOf(map[string]string{name: value}), &stdout); code != 0 {
@@ -155,7 +155,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 
 func TestRunDisabledExitsZero(t *testing.T) {
 	dataRoot := t.TempDir()
-	env := envOf(map[string]string{"CLEANER_ENABLED": "false"})
+	env := envOf(map[string]string{"CLEANER_DISABLED": "true"})
 	for _, podStart := range [][]string{{"--pod-start", "1700000000"}, nil, {"--pod-start", "soon"}} {
 		var stdout bytes.Buffer
 		args := append([]string{"run", "--data-root", dataRoot, "--stat-dir", filepath.Join(dataRoot, "dind-volume")}, podStart...)

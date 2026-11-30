@@ -242,7 +242,7 @@ func TestScenarioShutdownInsideTimeout(t *testing.T) {
 func TestScenarioOldCleanerFilesRemoved(t *testing.T) {
 	env := NewEnv(t)
 	oldFiles := []string{statDir + "/events/1", statDir + "/last_cleaned_ts", statDir + "/cleaner_agent_actions_images"}
-	pod := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_ENABLED": "false"}})
+	pod := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
 	pod.Exec("sh", "-c", "mkdir -p "+statDir+"/events && touch "+strings.Join(oldFiles, " "))
 	pod.Stop(30 * time.Second)
 

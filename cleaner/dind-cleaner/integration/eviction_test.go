@@ -204,7 +204,7 @@ func TestScenarioEvictsLeastRecentlyUsed(t *testing.T) {
 
 func TestScenarioFullVolumeAtStart(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_ENABLED": "false"}})
+	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
 	levels := levelsOf(first)
 	imgs := fill(first, levels.emergency+20*mib)
 	last := fmt.Sprintf("img-%02d", len(imgs))
@@ -418,7 +418,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 
 func TestScenarioDryRun(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_ENABLED": "false"}})
+	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
 	levels := levelsOf(first)
 	fill(first, levels.min-40*mib)
 	images := strings.Fields(first.MustDocker("images", "-q"))

@@ -13,8 +13,8 @@ func env(vars map[string]string) func(string) string {
 
 func TestLoadDefaults(t *testing.T) {
 	config, notes := Load(env(nil))
-	if !config.IsEnabled {
-		t.Error("Enabled = false")
+	if config.IsDisabled {
+		t.Error("IsDisabled = true")
 	}
 	if config.IsDryRun {
 		t.Error("DryRun = true")
@@ -186,60 +186,35 @@ func TestLoadLevels(t *testing.T) {
 	}
 }
 
-func TestLoadDryRun(t *testing.T) {
+func TestLoadSwitches(t *testing.T) {
 	values := map[string]bool{
 		"": false, "false": false, "0": false, "FALSE": false, " ": false,
-		"1": true, "true": true, "yes": true, "on": true, "maybe": true,
+		"1": true, "true": true, " TRUE ": true, "yes": true, "on": true, "maybe": true,
 	}
-	for value, want := range values {
-		t.Run("value="+value, func(t *testing.T) {
-			config, notes := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
-			if config.IsDryRun != want {
-				t.Errorf("DryRun = %v, want %v", config.IsDryRun, want)
-			}
-			if len(notes) != 0 {
-				t.Errorf("Notes = %q", notes)
-			}
-		})
+	switches := map[string]func(Config) bool{
+		"CLEANER_DISABLED": func(config Config) bool { return config.IsDisabled },
+		"CLEANER_DRY_RUN":  func(config Config) bool { return config.IsDryRun },
 	}
-	t.Run("unset", func(t *testing.T) {
-		if config, _ := Load(env(nil)); config.IsDryRun {
-			t.Error("DryRun = true")
+	for name, get := range switches {
+		for value, want := range values {
+			t.Run(name+"="+value, func(t *testing.T) {
+				config, notes := Load(env(map[string]string{name: value}))
+				if got := get(config); got != want {
+					t.Errorf("got %v, want %v", got, want)
+				}
+				if len(notes) != 0 {
+					t.Errorf("Notes = %q", notes)
+				}
+			})
 		}
-	})
+	}
 }
 
-func TestLoadEnabled(t *testing.T) {
-	tests := []struct {
-		name      string
-		env       map[string]string
-		want      bool
-		wantNotes int
-	}{
-		{"false", map[string]string{"CLEANER_ENABLED": "false"}, false, 0},
-		{"zero", map[string]string{"CLEANER_ENABLED": "0"}, false, 0},
-		{"unset", nil, true, 0},
-		{"true", map[string]string{"CLEANER_ENABLED": " TRUE "}, true, 0},
-		{"one", map[string]string{"CLEANER_ENABLED": "1"}, true, 0},
-		{"unrecognized value", map[string]string{"CLEANER_ENABLED": "maybe"}, true, 1},
+func TestLoadDoesNotReadCleanerEnabled(t *testing.T) {
+	config, notes := Load(env(map[string]string{"CLEANER_ENABLED": "false"}))
+	if config.IsDisabled || len(notes) != 0 {
+		t.Errorf("IsDisabled = %v, notes = %q; want the cleaner on and no note", config.IsDisabled, notes)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			config, notes := Load(env(tt.env))
-			if config.IsEnabled != tt.want {
-				t.Errorf("Enabled = %v, want %v", config.IsEnabled, tt.want)
-			}
-			if len(notes) != tt.wantNotes {
-				t.Errorf("Notes = %q, want %d", notes, tt.wantNotes)
-			}
-		})
-	}
-	t.Run("unrecognized value names the variable", func(t *testing.T) {
-		_, notes := Load(env(map[string]string{"CLEANER_ENABLED": "maybe"}))
-		if !strings.Contains(notes[0], "CLEANER_ENABLED") {
-			t.Errorf("note %q does not name CLEANER_ENABLED", notes[0])
-		}
-	})
 }
 
 func TestLoadMaxUnusedAge(t *testing.T) {
@@ -319,15 +294,5 @@ func TestLoadDoesNotReadTheOldCleanersVariables(t *testing.T) {
 	}
 	if len(notes) != 0 {
 		t.Errorf("notes = %q, want none", notes)
-	}
-}
-
-func TestLoadKeepsTheCleanerOnForAnUnrecognizedEnabledValue(t *testing.T) {
-	got, notes := Load(env(map[string]string{"CLEANER_ENABLED": "maybe", "DISABLE_CLEANER_AGENT": "1"}))
-	if !got.IsEnabled {
-		t.Error("IsEnabled = false, want the default")
-	}
-	if len(notes) != 1 || !strings.Contains(notes[0], `CLEANER_ENABLED="maybe"`) {
-		t.Errorf("notes = %q, want one naming the value", notes)
 	}
 }

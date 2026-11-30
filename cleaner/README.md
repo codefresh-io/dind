@@ -13,7 +13,7 @@ Build cache, images and volumes are not cleaned on separate timers. A pipeline t
 1. `dind-cleaner daemon-config` runs before `dockerd`. It reads `/etc/docker/daemon.json` and writes the effective config to `/run/dind-cleaner/daemon.json`. `run.sh` checks that file with `dockerd --validate`, and `dockerd` starts with `--config-file` pointing at it. If generation fails or `dockerd` rejects the file, `run.sh` logs it and `dockerd` starts with the original file. Startup is never blocked. See [BuildKit backstop](#buildkit-backstop).
 2. `dind-cleaner run` starts in the background once `dockerd` answers. If it exits with a non-zero code while the pod is not terminating, `run.sh` starts it again after `CLEANER_RESTART_INTERVAL_SECONDS`. A restarted cleaner gets the same pod start time, so it keeps the same idea of "this build". `--pod-start` is required: without a valid value (a positive whole number of unix seconds) `dind-cleaner run` prints its usage, exits with code 2 and starts nothing. A disabled cleaner exits 0 whatever the flag. The cleaner takes the data root from `DOCKERD_DATA_ROOT` (default `/var/lib/docker`) and the stat directory from `DIND_VOLUME_STAT_DIR` (default `<data root>/dind-volume`); `run.sh` passes both as `--data-root` and `--stat-dir`. With `USE_DIND_IMAGES_LIB` it passes the data root `dockerd` really runs on: the library directory when one was moved into place, and the default root when none was available.
 
-When `CLEANER_ENABLED` is `false`, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
+When `CLEANER_DISABLED` is on, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
 
 When `CLEANER_DRY_RUN` is on, `daemon-config` writes no file either, so `dockerd` also keeps Docker's default build cache garbage collection. It logs the `builder.gc` section a real run would add. See [Dry run](#dry-run).
 
@@ -141,7 +141,7 @@ All variables are optional. Set them through the chart's `runtime.dind.env`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
+| `CLEANER_DISABLED` | `false` | `true` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
 | `CLEANER_DRY_RUN` | `false` | Log what would be removed and change nothing. See [Dry run](#dry-run). |
 | `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size with a unit, for example `5GB`. |
 | `CLEANER_SPACE_TARGET_FREE` | `25%` | Percentage or size with a unit. |
@@ -157,7 +157,7 @@ A size needs a unit, such as `5GB` (5 × 2^30 bytes), `512m` or `4096b`. A bare 
 
 Set the three levels of a resource (space or inodes) together or not at all. All three fall back to the defaults, with a log line, when only one or two of them are set, when one cannot be read, or when they do not satisfy `0 < emergency < min < target < total`.
 
-`CLEANER_ENABLED` accepts `true`, `1`, `false` and `0`, ignoring case and surrounding spaces. Any other non-empty value is logged and the cleaner stays enabled. `CLEANER_DRY_RUN` ignores case and surrounding spaces, and is on for any non-empty value other than `false` or `0`.
+The two switches, `CLEANER_DISABLED` and `CLEANER_DRY_RUN`, are off when unset. Each ignores case and surrounding spaces and is on for any non-empty value other than `false` or `0`.
 
 ### Timing
 

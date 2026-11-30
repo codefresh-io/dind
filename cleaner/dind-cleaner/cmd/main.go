@@ -106,7 +106,7 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 
 	cfg, notes := config.Load(getenv)
 	logNotes(logger, notes)
-	if !cfg.IsEnabled {
+	if cfg.IsDisabled {
 		logger.Info("cleaner is disabled; no effective daemon.json written")
 		return 0
 	}
@@ -172,7 +172,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 
 	cfg, notes := config.Load(getenv)
 	logNotes(logger, notes)
-	if !cfg.IsEnabled {
+	if cfg.IsDisabled {
 		logger.Info("cleaner is disabled")
 		return 0
 	}

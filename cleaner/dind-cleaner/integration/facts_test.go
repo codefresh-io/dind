@@ -21,7 +21,7 @@ import (
 
 const eventWait = 30 * time.Second
 
-var cleanerOff = map[string]string{"CLEANER_ENABLED": "false"}
+var cleanerOff = map[string]string{"CLEANER_DISABLED": "true"}
 
 var anonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
