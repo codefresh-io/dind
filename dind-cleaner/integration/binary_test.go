@@ -1,5 +1,9 @@
 //go:build integration
 
+// Tests the dind-cleaner binary, started by the test in a pod whose own
+// cleaner is off: it starts, writes its state file, and exits cleanly on
+// SIGTERM and when disabled.
+
 package integration
 
 import (

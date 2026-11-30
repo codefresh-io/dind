@@ -1,5 +1,8 @@
 //go:build integration
 
+// Docker behaviour tests: what the cleaner's design relies on in Docker and
+// BuildKit, checked with the cleaner off.
+
 package integration
 
 import (

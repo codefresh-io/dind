@@ -1,5 +1,8 @@
 //go:build integration
 
+// Checks the test environment itself: the disk, the storage driver, and that
+// the data root survives from one pod to the next.
+
 package integration
 
 import (
@@ -8,7 +11,7 @@ import (
 	"time"
 )
 
-func TestHarnessSmoke(t *testing.T) {
+func TestEnvironmentSmoke(t *testing.T) {
 	env := NewEnv(t)
 	off := cleanerOff
 	pod := env.StartPod(t, PodOptions{Env: off})

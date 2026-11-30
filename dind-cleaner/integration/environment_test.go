@@ -1,5 +1,9 @@
 //go:build integration
 
+// The test environment the other files share; it holds no tests. An Env is a
+// network, a registry and a 1 GiB ext4 disk. A Pod is a container of the image
+// under test that mounts that disk as the Docker data root and runs run.sh.
+
 package integration
 
 import (

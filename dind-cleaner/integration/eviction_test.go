@@ -1,5 +1,8 @@
 //go:build integration
 
+// Eviction scenarios in a pod that runs the image as shipped: what the cleaner
+// removes as the disk fills, in which order, and what it keeps.
+
 package integration
 
 import (

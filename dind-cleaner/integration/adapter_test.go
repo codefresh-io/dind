@@ -1,5 +1,8 @@
 //go:build integration
 
+// Tests the cleaner's Docker adapter, internal/docker, against a real daemon:
+// what it lists, the events it reads and what it removes.
+
 package integration
 
 import (

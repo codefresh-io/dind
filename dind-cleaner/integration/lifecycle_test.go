@@ -1,5 +1,8 @@
 //go:build integration
 
+// Scenarios for the cleaner's life in the pod: the generated daemon.json, and
+// how run.sh starts, restarts and stops the cleaner.
+
 package integration
 
 import (
