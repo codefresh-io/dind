@@ -1,0 +1,48 @@
+dind-cleaner/integration/lifecycle_test.go
+  s_68169885adf659::t_da2e1c01fed8f9 14,70,75-76,87-88,90-91,93,113-114,128-129,143-144,168-169
+dind-cleaner/cmd/main.go
+  s_68169885adf659::t_da2e1c01fed8f9 47-48,98,111,128,140,142,153
+dind-cleaner/README.md
+  s_68169885adf659::t_66211eeed2a567 285
+  s_68169885adf659::t_9e02ffe608f876 13
+  s_68169885adf659::t_614d5b4baf1bcb 202
+  s_68169885adf659::t_0f76255f7452e1 213
+  s_68169885adf659::t_963dcbb1126dc0 196,198
+  s_68169885adf659::t_17dc554641e79f 279
+  s_68169885adf659::t_48ece44225b7d6 282
+run.sh
+  s_68169885adf659::t_da2e1c01fed8f9 209-212,214-216,218
+README.md
+  s_68169885adf659::t_8c73a330f27cc4 5
+dind-cleaner/cmd/main_test.go
+  s_68169885adf659::t_da2e1c01fed8f9 113
+dind-cleaner/integration/facts_test.go
+  s_68169885adf659::t_da2e1c01fed8f9 411,459
+dind-cleaner/integration/eviction_test.go
+  s_68169885adf659::t_da2e1c01fed8f9 452-453,455,463
+dind-cleaner/internal/daemonconfig/daemonconfig_test.go
+  s_68169885adf659::t_da2e1c01fed8f9 32
+dind-cleaner/internal/daemonconfig/daemonconfig.go
+  s_68169885adf659::t_9ad4505b326fc0 23-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1abd813aeae0afc3df7a40bd6c341dd04ce707a1",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_68169885adf659": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "191e40e0-d392-44a7-baa1-c783e4b8c271",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
