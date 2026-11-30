@@ -17,7 +17,7 @@ multi-ecosystem-groups:
 
 updates:
   - package-ecosystem: "gomod"
-    directory: "/cleaner/dind-cleaner"
+    directory: "/dind-cleaner"
     schedule:
       interval: "weekly"
     labels:

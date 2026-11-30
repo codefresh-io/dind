@@ -10,13 +10,13 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: cleaner/dind-cleaner
+        working-directory: dind-cleaner
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cleaner/dind-cleaner/go.mod
-          cache-dependency-path: cleaner/dind-cleaner/go.sum
+          go-version-file: dind-cleaner/go.mod
+          cache-dependency-path: dind-cleaner/go.sum
       - run: bash -n run.sh
         working-directory: .
       - run: go vet ./...

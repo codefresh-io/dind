@@ -4,10 +4,10 @@ FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:a76849b53b06b671dff57
 
 FROM golang AS cleaner
 WORKDIR /go/src/github.com/codefresh-io/dind-cleaner/
-COPY cleaner/dind-cleaner/go.mod cleaner/dind-cleaner/go.sum ./
+COPY dind-cleaner/go.mod dind-cleaner/go.sum ./
 RUN go mod download
-COPY cleaner/dind-cleaner/cmd ./cmd/
-COPY cleaner/dind-cleaner/internal ./internal/
+COPY dind-cleaner/cmd ./cmd/
+COPY dind-cleaner/internal ./internal/
 RUN CGO_ENABLED=0 go build -o /usr/local/bin/dind-cleaner ./cmd \
   && rm -rf /go/pkg
 

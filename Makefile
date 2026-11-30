@@ -1,6 +1,6 @@
 IT_IMAGE ?= dind-cleaner-it:local
 IT_MKFS_IMAGE ?= dind-it-mkfs:local
-GO_DIR := cleaner/dind-cleaner
+GO_DIR := dind-cleaner
 
 .PHONY: test lint image facts integration
 

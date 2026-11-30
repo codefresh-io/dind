@@ -63,7 +63,7 @@ This design replaces the cleaner with a single space manager for the data root. 
 
 ### Parts
 
-1. **`dind-cleaner`**, a Go binary, rewritten in place in `cleaner/dind-cleaner` (same module path). Two subcommands:
+1. **`dind-cleaner`**, a Go binary in the top-level `dind-cleaner` directory, named like its module. It was rewritten in place in `cleaner/dind-cleaner` and moved once the bash scripts beside it were gone. Two subcommands:
    - `daemon-config` writes the effective `dockerd` config before `dockerd` starts.
    - `run` is the long-running manager.
 2. **`run.sh`** changes to call them.
@@ -370,3 +370,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-12-01: the cleaner does not read the old cleaner's variables. As approved, `DISK_USAGE_THRESHOLD` and `INODES_USAGE_THRESHOLD` were mapped to levels, `DISABLE_CLEANER_AGENT` without `CLEAN_DOCKER` turned the cleaner off, the others were ignored, and one log line reported all of them. The image is only ever released with the chart, which sets the new variables by default and documents the change, so that handling could never apply; and once the chart stops setting `CLEAN_DOCKER`, the off switch would have turned the whole cleaner off for someone who had only disabled the old mid-run agent. All of it is removed, with no log line. Decided by the user, variable by variable.
 - 2026-12-01: the switch that turns the cleaner off is `CLEANER_DISABLED`, off by default; `CLEANER_ENABLED`, on by default, is gone and is not read. A boolean variable must not be true by default. It is parsed like `CLEANER_DRY_RUN`: any non-empty value other than `false` or `0` turns it on, so the note for an unrecognized value is gone too. The parsing rule was chosen by the builder to match the other switch; the name was decided by the user.
 - 2026-12-01: both switches accept only `true`, `1`, `false` and `0`; any other value is logged and leaves the switch off. As first built, any non-empty value other than `false` or `0` turned a switch on, which is also how the old cleaner read `CLEANER_DRY_RUN`, so a mistyped `false` turned the cleaner off. The other side of the strict rule: a value such as `CLEANER_DRY_RUN=yes`, which the old cleaner took as a dry run, now leaves dry run off, with a log line. This replaces the parsing rule in the entry above. Decided by the user.
+- 2026-12-01: the Go module and its README live in the top-level `dind-cleaner` directory. It was `cleaner/dind-cleaner`, nested under the bash cleaner's directory; with the scripts removed that directory held nothing else, and the new name matches the module's. The module path and the binary's name are unchanged. Decided by the user.

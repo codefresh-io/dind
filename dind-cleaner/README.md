@@ -304,7 +304,7 @@ Set `CLEANER_MAX_UNUSED_AGE_HOURS` on `local`. Without it each volume keeps cach
 
 ## Development
 
-The Go module is in `cleaner/dind-cleaner`. Run these from the repository root.
+The Go module is in `dind-cleaner`, next to this file. Run these from the repository root.
 
 | Command | What it runs |
 |---|---|
