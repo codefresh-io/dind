@@ -26,7 +26,7 @@ type gcConfig struct {
 // the lookup does too. The reserve is added to minFreeSpace because BuildKit
 // counts the root reserve as free space while the cleaner's thresholds are on
 // the df basis.
-func Generate(input []byte, th config.DiskThresholds, totalBytes, reservedBytes int64) (output, gc []byte, err error) {
+func Generate(input []byte, thresholds config.DiskThresholds, totalBytes, reservedBytes int64) (output, gc []byte, err error) {
 	top, err := decodeObject(input, "daemon.json")
 	if err != nil {
 		return nil, nil, err
@@ -49,7 +49,7 @@ func Generate(input []byte, th config.DiskThresholds, totalBytes, reservedBytes 
 		Enabled: true,
 		Policy: []gcRule{{
 			All:          true,
-			MinFreeSpace: strconv.FormatInt(th.Space.Emergency/2+reservedBytes, 10),
+			MinFreeSpace: strconv.FormatInt(thresholds.Space.Emergency/2+reservedBytes, 10),
 			MaxUsedSpace: strconv.FormatInt(totalBytes, 10),
 		}},
 	})
@@ -70,20 +70,20 @@ func Generate(input []byte, th config.DiskThresholds, totalBytes, reservedBytes 
 }
 
 func decodeObject(data []byte, what string) (map[string]json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(data, &m); err != nil {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", what, err)
 	}
-	if m == nil {
+	if object == nil {
 		return nil, fmt.Errorf("parse %s: not a JSON object", what)
 	}
-	return m, nil
+	return object, nil
 }
 
-func findKey(m map[string]json.RawMessage, name string) string {
-	for k := range m {
-		if strings.EqualFold(k, name) {
-			return k
+func findKey(object map[string]json.RawMessage, name string) string {
+	for key := range object {
+		if strings.EqualFold(key, name) {
+			return key
 		}
 	}
 	return ""

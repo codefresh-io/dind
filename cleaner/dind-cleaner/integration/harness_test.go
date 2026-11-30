@@ -67,46 +67,46 @@ func NewEnv(t *testing.T) *Env {
 		mkfsImage = defaultMkfsImage
 	}
 	suffix := randomSuffix(t)
-	e := &Env{
+	env := &Env{
 		image:    image,
 		suffix:   suffix,
 		network:  "dind-it-net-" + suffix,
 		registry: "dind-it-registry-" + suffix,
 		disk:     "dind-it-disk-" + suffix,
 	}
-	t.Cleanup(func() { e.cleanup(t) })
+	t.Cleanup(func() { env.cleanup(t) })
 
 	for _, img := range []string{registryImage, busyboxImage} {
 		if _, err := hostDocker(nil, "image", "inspect", img); err != nil {
 			mustHostDocker(t, "pull", img)
 		}
 	}
-	mustHostDocker(t, "network", "create", e.network)
-	mustHostDocker(t, "volume", "create", e.disk)
-	mustHostDocker(t, "run", "--rm", "--name", "dind-it-mkfs-"+suffix, "-v", e.disk+":/it-disk", "--entrypoint", "/bin/sh", mkfsImage,
+	mustHostDocker(t, "network", "create", env.network)
+	mustHostDocker(t, "volume", "create", env.disk)
+	mustHostDocker(t, "run", "--rm", "--name", "dind-it-mkfs-"+suffix, "-v", env.disk+":/it-disk", "--entrypoint", "/bin/sh", mkfsImage,
 		"-c", "truncate -s "+diskSize+" /it-disk/disk.img && mkfs.ext4 -q -F /it-disk/disk.img")
-	mustHostDocker(t, "run", "-d", "--name", e.registry, "--network", e.network, "--network-alias", "registry", registryImage)
-	return e
+	mustHostDocker(t, "run", "-d", "--name", env.registry, "--network", env.network, "--network-alias", "registry", registryImage)
+	return env
 }
 
-func (e *Env) cleanup(t *testing.T) {
-	e.mu.Lock()
-	pods := e.pods
-	e.mu.Unlock()
+func (env *Env) cleanup(t *testing.T) {
+	env.mu.Lock()
+	pods := env.pods
+	env.mu.Unlock()
 	bestEffort := func(args ...string) {
 		if _, err := hostDocker(nil, args...); err != nil {
 			t.Logf("cleanup: %v", err)
 		}
 	}
-	for _, p := range pods {
-		if p.API != nil {
-			p.API.Close()
+	for _, pod := range pods {
+		if pod.API != nil {
+			pod.API.Close()
 		}
-		bestEffort("rm", "-f", "-v", p.Name)
+		bestEffort("rm", "-f", "-v", pod.Name)
 	}
-	bestEffort("rm", "-f", "-v", e.registry)
-	bestEffort("network", "rm", e.network)
-	bestEffort("volume", "rm", e.disk)
+	bestEffort("rm", "-f", "-v", env.registry)
+	bestEffort("network", "rm", env.network)
+	bestEffort("volume", "rm", env.disk)
 }
 
 type PodOptions struct {
@@ -122,42 +122,42 @@ type Pod struct {
 	host string
 }
 
-func (e *Env) StartPod(t *testing.T, o PodOptions) *Pod {
+func (env *Env) StartPod(t *testing.T, options PodOptions) *Pod {
 	t.Helper()
-	daemonJSON := o.DaemonJSON
+	daemonJSON := options.DaemonJSON
 	if daemonJSON == "" {
 		daemonJSON = DefaultDaemonJSON
 	}
 
-	e.mu.Lock()
-	p := &Pod{Name: fmt.Sprintf("dind-it-pod-%s-%d", e.suffix, len(e.pods)+1), t: t}
-	e.pods = append(e.pods, p)
-	e.mu.Unlock()
+	env.mu.Lock()
+	pod := &Pod{Name: fmt.Sprintf("dind-it-pod-%s-%d", env.suffix, len(env.pods)+1), t: t}
+	env.pods = append(env.pods, pod)
+	env.mu.Unlock()
 
-	args := []string{"run", "-d", "--privileged", "--name", p.Name, "--network", e.network, "-p", "127.0.0.1::1300",
-		"--tmpfs", "/var/lib/docker", "-v", e.disk + ":/it-disk", "-e", "IT_DAEMON_JSON=" + daemonJSON}
-	keys := make([]string, 0, len(o.Env))
-	for k := range o.Env {
-		keys = append(keys, k)
+	args := []string{"run", "-d", "--privileged", "--name", pod.Name, "--network", env.network, "-p", "127.0.0.1::1300",
+		"--tmpfs", "/var/lib/docker", "-v", env.disk + ":/it-disk", "-e", "IT_DAEMON_JSON=" + daemonJSON}
+	keys := make([]string, 0, len(options.Env))
+	for key := range options.Env {
+		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	for _, k := range keys {
-		args = append(args, "-e", k+"="+o.Env[k])
+	for _, key := range keys {
+		args = append(args, "-e", key+"="+options.Env[key])
 	}
-	args = append(args, "--entrypoint", "/bin/sh", e.image, "-c", bootstrap)
+	args = append(args, "--entrypoint", "/bin/sh", env.image, "-c", bootstrap)
 	mustHostDocker(t, args...)
 
-	addr := mustHostDocker(t, "port", p.Name, "1300/tcp")
+	addr := mustHostDocker(t, "port", pod.Name, "1300/tcp")
 	addr = strings.TrimSpace(strings.SplitN(addr, "\n", 2)[0])
 	if _, _, err := net.SplitHostPort(addr); err != nil {
-		t.Fatalf("pod %s: unexpected published address %q: %v", p.Name, addr, err)
+		t.Fatalf("pod %s: unexpected published address %q: %v", pod.Name, addr, err)
 	}
-	p.host = "tcp://" + addr
-	api, err := client.New(client.WithHost(p.host))
+	pod.host = "tcp://" + addr
+	api, err := client.New(client.WithHost(pod.host))
 	if err != nil {
-		t.Fatalf("pod %s: creating Docker client for %s: %v", p.Name, p.host, err)
+		t.Fatalf("pod %s: creating Docker client for %s: %v", pod.Name, pod.host, err)
 	}
-	p.API = api
+	pod.API = api
 
 	deadline := time.Now().Add(podAPITimeout)
 	for {
@@ -165,48 +165,48 @@ func (e *Env) StartPod(t *testing.T, o PodOptions) *Pod {
 		_, err = api.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
 		cancel()
 		if err == nil {
-			return p
+			return pod
 		}
-		if running, inspectErr := hostDocker(nil, "inspect", "-f", "{{.State.Running}}", p.Name); inspectErr == nil && running != "true" {
-			t.Fatalf("pod %s exited before its Docker API answered: %v\n%s", p.Name, err, p.Logs())
+		if running, inspectErr := hostDocker(nil, "inspect", "-f", "{{.State.Running}}", pod.Name); inspectErr == nil && running != "true" {
+			t.Fatalf("pod %s exited before its Docker API answered: %v\n%s", pod.Name, err, pod.Logs())
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("pod %s: Docker API on %s did not answer within %s: %v\n%s", p.Name, p.host, podAPITimeout, err, p.Logs())
+			t.Fatalf("pod %s: Docker API on %s did not answer within %s: %v\n%s", pod.Name, pod.host, podAPITimeout, err, pod.Logs())
 		}
 		time.Sleep(pollInterval)
 	}
 }
 
-func (p *Pod) Host() string {
-	return p.host
+func (pod *Pod) Host() string {
+	return pod.host
 }
 
-func (p *Pod) Docker(args ...string) (string, error) {
-	return p.docker(nil, args...)
+func (pod *Pod) Docker(args ...string) (string, error) {
+	return pod.docker(nil, args...)
 }
 
-func (p *Pod) MustDocker(args ...string) string {
-	p.t.Helper()
-	out, err := p.Docker(args...)
+func (pod *Pod) MustDocker(args ...string) string {
+	pod.t.Helper()
+	out, err := pod.Docker(args...)
 	if err != nil {
-		p.t.Fatalf("pod %s: %v", p.Name, err)
+		pod.t.Fatalf("pod %s: %v", pod.Name, err)
 	}
 	return out
 }
 
-func (p *Pod) docker(stdin io.Reader, args ...string) (string, error) {
-	return hostDocker(stdin, append([]string{"-H", p.host}, args...)...)
+func (pod *Pod) docker(stdin io.Reader, args ...string) (string, error) {
+	return hostDocker(stdin, append([]string{"-H", pod.host}, args...)...)
 }
 
-func (p *Pod) Exec(args ...string) string {
-	p.t.Helper()
-	return mustHostDocker(p.t, append([]string{"exec", p.Name}, args...)...)
+func (pod *Pod) Exec(args ...string) string {
+	pod.t.Helper()
+	return mustHostDocker(pod.t, append([]string{"exec", pod.Name}, args...)...)
 }
 
-func (p *Pod) Logs() string {
-	out, err := exec.Command("docker", "logs", p.Name).CombinedOutput()
+func (pod *Pod) Logs() string {
+	out, err := exec.Command("docker", "logs", pod.Name).CombinedOutput()
 	if err != nil {
-		return fmt.Sprintf("docker logs %s: %v\n%s", p.Name, err, out)
+		return fmt.Sprintf("docker logs %s: %v\n%s", pod.Name, err, out)
 	}
 	return string(out)
 }
@@ -218,9 +218,9 @@ type Eviction struct {
 	DryRun           bool
 }
 
-func (p *Pod) Evictions() []Eviction {
-	p.t.Helper()
-	return parseEvictions(p.t, p.Logs())
+func (pod *Pod) Evictions() []Eviction {
+	pod.t.Helper()
+	return parseEvictions(pod.t, pod.Logs())
 }
 
 func parseEvictions(t *testing.T, logs string) []Eviction {
@@ -231,14 +231,14 @@ func parseEvictions(t *testing.T, logs string) []Eviction {
 		if err != nil || attrs["component"] != "dind-cleaner" || (attrs["msg"] != "evicted" && attrs["msg"] != "would evict") {
 			continue
 		}
-		e := Eviction{Kind: attrs["kind"], ID: attrs["id"], Reason: attrs["reason"], DryRun: attrs["msg"] == "would evict"}
-		if e.Tier, err = strconv.Atoi(attrs["tier"]); err != nil {
+		eviction := Eviction{Kind: attrs["kind"], ID: attrs["id"], Reason: attrs["reason"], DryRun: attrs["msg"] == "would evict"}
+		if eviction.Tier, err = strconv.Atoi(attrs["tier"]); err != nil {
 			t.Fatalf("eviction line with an invalid tier: %v\n%s", err, line)
 		}
-		if e.LastUsed, err = time.Parse(time.RFC3339Nano, attrs["last_used"]); err != nil {
+		if eviction.LastUsed, err = time.Parse(time.RFC3339Nano, attrs["last_used"]); err != nil {
 			t.Fatalf("eviction line with an invalid last_used: %v\n%s", err, line)
 		}
-		evictions = append(evictions, e)
+		evictions = append(evictions, eviction)
 	}
 	return evictions
 }
@@ -249,12 +249,12 @@ func parseLogLine(line string) (map[string]string, error) {
 	attrs := map[string]string{}
 	rest := strings.TrimSpace(line)
 	for rest != "" {
-		eq := strings.IndexByte(rest, '=')
-		if eq <= 0 || strings.ContainsAny(rest[:eq], " \"") {
+		equals := strings.IndexByte(rest, '=')
+		if equals <= 0 || strings.ContainsAny(rest[:equals], " \"") {
 			return nil, fmt.Errorf("not a key=value pair at %q", rest)
 		}
-		key := rest[:eq]
-		rest = rest[eq+1:]
+		key := rest[:equals]
+		rest = rest[equals+1:]
 		var value string
 		if strings.HasPrefix(rest, `"`) {
 			end := 1
@@ -286,135 +286,135 @@ func parseLogLine(line string) (map[string]string, error) {
 	return attrs, nil
 }
 
-func (p *Pod) Exists(path string) bool {
-	_, err := hostDocker(nil, "exec", p.Name, "test", "-e", path)
+func (pod *Pod) Exists(path string) bool {
+	_, err := hostDocker(nil, "exec", pod.Name, "test", "-e", path)
 	return err == nil
 }
 
-func (p *Pod) Stop(grace time.Duration) time.Duration {
-	p.t.Helper()
+func (pod *Pod) Stop(grace time.Duration) time.Duration {
+	pod.t.Helper()
 	start := time.Now()
-	mustHostDocker(p.t, "stop", "-t", strconv.Itoa(int(grace.Seconds())), p.Name)
+	mustHostDocker(pod.t, "stop", "-t", strconv.Itoa(int(grace.Seconds())), pod.Name)
 	return time.Since(start)
 }
 
-func (p *Pod) Disk() (free, total int64) {
-	p.t.Helper()
-	n := p.statfs("%a %b %S")
-	return n[0] * n[2], n[1] * n[2]
+func (pod *Pod) Disk() (free, total int64) {
+	pod.t.Helper()
+	figures := pod.statfs("%a %b %S")
+	return figures[0] * figures[2], figures[1] * figures[2]
 }
 
-func (p *Pod) Reserved() int64 {
-	p.t.Helper()
-	n := p.statfs("%f %a %S")
-	return max(n[0]-n[1], 0) * n[2]
+func (pod *Pod) Reserved() int64 {
+	pod.t.Helper()
+	figures := pod.statfs("%f %a %S")
+	return max(figures[0]-figures[1], 0) * figures[2]
 }
 
-func (p *Pod) statfs(format string) [3]int64 {
-	p.t.Helper()
-	out := p.Exec("stat", "-f", "-c", format, "/var/lib/docker")
+func (pod *Pod) statfs(format string) [3]int64 {
+	pod.t.Helper()
+	out := pod.Exec("stat", "-f", "-c", format, "/var/lib/docker")
 	fields := strings.Fields(out)
 	if len(fields) != 3 {
-		p.t.Fatalf("pod %s: unexpected stat output %q", p.Name, out)
+		pod.t.Fatalf("pod %s: unexpected stat output %q", pod.Name, out)
 	}
-	var n [3]int64
-	for i, f := range fields {
-		v, err := strconv.ParseInt(f, 10, 64)
+	var figures [3]int64
+	for i, field := range fields {
+		value, err := strconv.ParseInt(field, 10, 64)
 		if err != nil {
-			p.t.Fatalf("pod %s: unexpected stat output %q: %v", p.Name, out, err)
+			pod.t.Fatalf("pod %s: unexpected stat output %q: %v", pod.Name, out, err)
 		}
-		n[i] = v
+		figures[i] = value
 	}
-	return n
+	return figures
 }
 
-func (p *Pod) ImportImage(ref string, mib int) string {
-	p.t.Helper()
+func (pod *Pod) ImportImage(ref string, mib int) string {
+	pod.t.Helper()
 	content := make([]byte, mib<<20)
 	if _, err := rand.Read(content); err != nil {
-		p.t.Fatalf("generating %d MiB of random content: %v", mib, err)
+		pod.t.Fatalf("generating %d MiB of random content: %v", mib, err)
 	}
 	var archive bytes.Buffer
-	tw := tar.NewWriter(&archive)
-	hdr := &tar.Header{Name: "filler", Mode: 0o644, Size: int64(len(content)), ModTime: time.Now()}
-	if err := tw.WriteHeader(hdr); err != nil {
-		p.t.Fatalf("writing tar header: %v", err)
+	tarWriter := tar.NewWriter(&archive)
+	header := &tar.Header{Name: "filler", Mode: 0o644, Size: int64(len(content)), ModTime: time.Now()}
+	if err := tarWriter.WriteHeader(header); err != nil {
+		pod.t.Fatalf("writing tar header: %v", err)
 	}
-	if _, err := tw.Write(content); err != nil {
-		p.t.Fatalf("writing tar content: %v", err)
+	if _, err := tarWriter.Write(content); err != nil {
+		pod.t.Fatalf("writing tar content: %v", err)
 	}
-	if err := tw.Close(); err != nil {
-		p.t.Fatalf("closing tar: %v", err)
+	if err := tarWriter.Close(); err != nil {
+		pod.t.Fatalf("closing tar: %v", err)
 	}
-	id, err := p.docker(&archive, "import", "-", ref)
+	id, err := pod.docker(&archive, "import", "-", ref)
 	if err != nil {
-		p.t.Fatalf("pod %s: %v", p.Name, err)
+		pod.t.Fatalf("pod %s: %v", pod.Name, err)
 	}
 	return id
 }
 
-func (p *Pod) SeedBusybox() string {
-	p.t.Helper()
+func (pod *Pod) SeedBusybox() string {
+	pod.t.Helper()
 	ref := "registry:5000/" + busyboxImage
 	archive, err := exec.Command("docker", "save", busyboxImage).Output()
 	if err != nil {
-		p.t.Fatalf("host: docker save %s: %v", busyboxImage, describe(err))
+		pod.t.Fatalf("host: docker save %s: %v", busyboxImage, describe(err))
 	}
-	if _, err := p.docker(bytes.NewReader(archive), "load"); err != nil {
-		p.t.Fatalf("pod %s: %v", p.Name, err)
+	if _, err := pod.docker(bytes.NewReader(archive), "load"); err != nil {
+		pod.t.Fatalf("pod %s: %v", pod.Name, err)
 	}
-	p.MustDocker("tag", busyboxImage, ref)
-	p.MustDocker("push", ref)
+	pod.MustDocker("tag", busyboxImage, ref)
+	pod.MustDocker("push", ref)
 	return ref
 }
 
-func (p *Pod) PushPull(ref string) string {
-	p.t.Helper()
+func (pod *Pod) PushPull(ref string) string {
+	pod.t.Helper()
 	remote := "registry:5000/" + ref
-	p.MustDocker("tag", ref, remote)
-	p.MustDocker("push", remote)
-	p.MustDocker("rmi", ref, remote)
-	p.MustDocker("pull", remote)
+	pod.MustDocker("tag", ref, remote)
+	pod.MustDocker("push", remote)
+	pod.MustDocker("rmi", ref, remote)
+	pod.MustDocker("pull", remote)
 	return remote
 }
 
-func (p *Pod) BuildKit(dockerfile string, args ...string) string {
-	p.t.Helper()
-	return p.build(nil, append([]string{"buildx", "build", "--builder", "default"}, args...), dockerfile)
+func (pod *Pod) BuildKit(dockerfile string, args ...string) string {
+	pod.t.Helper()
+	return pod.build(nil, append([]string{"buildx", "build", "--builder", "default"}, args...), dockerfile)
 }
 
-func (p *Pod) ClassicBuild(dockerfile string, args ...string) string {
-	p.t.Helper()
-	return p.build([]string{"DOCKER_BUILDKIT=0"}, append([]string{"build"}, args...), dockerfile)
+func (pod *Pod) ClassicBuild(dockerfile string, args ...string) string {
+	pod.t.Helper()
+	return pod.build([]string{"DOCKER_BUILDKIT=0"}, append([]string{"build"}, args...), dockerfile)
 }
 
-func (p *Pod) build(env, args []string, dockerfile string) string {
-	p.t.Helper()
-	contextDir := p.t.TempDir()
+func (pod *Pod) build(env, args []string, dockerfile string) string {
+	pod.t.Helper()
+	contextDir := pod.t.TempDir()
 	if err := os.WriteFile(filepath.Join(contextDir, "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
-		p.t.Fatalf("writing Dockerfile: %v", err)
+		pod.t.Fatalf("writing Dockerfile: %v", err)
 	}
-	iidFile := filepath.Join(p.t.TempDir(), "iid")
-	args = append(append([]string{"-H", p.host}, args...), "--iidfile", iidFile, contextDir)
+	iidFile := filepath.Join(pod.t.TempDir(), "iid")
+	args = append(append([]string{"-H", pod.host}, args...), "--iidfile", iidFile, contextDir)
 	if _, err := hostDockerEnv(env, nil, args...); err != nil {
-		p.t.Fatalf("pod %s: %v", p.Name, err)
+		pod.t.Fatalf("pod %s: %v", pod.Name, err)
 	}
 	id, err := os.ReadFile(iidFile)
 	if err != nil && !os.IsNotExist(err) {
-		p.t.Fatalf("reading %s: %v", iidFile, err)
+		pod.t.Fatalf("reading %s: %v", iidFile, err)
 	}
 	return strings.TrimSpace(string(id))
 }
 
-func (p *Pod) BuildCache() []build.CacheRecord {
-	p.t.Helper()
+func (pod *Pod) BuildCache() []build.CacheRecord {
+	pod.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	du, err := p.API.DiskUsage(ctx, client.DiskUsageOptions{BuildCache: true, Verbose: true})
+	diskUsage, err := pod.API.DiskUsage(ctx, client.DiskUsageOptions{BuildCache: true, Verbose: true})
 	if err != nil {
-		p.t.Fatalf("pod %s: build cache disk usage: %v", p.Name, err)
+		pod.t.Fatalf("pod %s: build cache disk usage: %v", pod.Name, err)
 	}
-	return du.BuildCache.Items
+	return diskUsage.BuildCache.Items
 }
 
 func blobDockerfile(base string, n, mib int) string {
@@ -461,8 +461,8 @@ func mustHostDocker(t *testing.T, args ...string) string {
 }
 
 func describe(err error) error {
-	if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
-		return fmt.Errorf("%v\n%s", err, ee.Stderr)
+	if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
+		return fmt.Errorf("%v\n%s", err, exitErr.Stderr)
 	}
 	return err
 }

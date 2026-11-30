@@ -39,25 +39,25 @@ type Candidate struct {
 	IsForced bool     // remove it even if it is running
 
 	// Build cache only: one prune of a batch of records.
-	Until        time.Time // prune records last used before this
-	All          bool      // include shared and internal records
-	MaxUsedBytes int64     // stop once this much unshared cache is left; 0 prunes the whole batch
+	Until          time.Time // prune records last used before this
+	IncludesShared bool      // include shared and internal records
+	MaxUsedBytes   int64     // stop once this much unshared cache is left; 0 prunes the whole batch
 }
 
 // Key identifies a candidate within a pass. A build-cache batch is the same
 // batch whatever its bound.
 type Key struct {
-	Kind          Kind
-	ID            string
-	All           bool
-	UntilUnixNano int64
+	Kind           Kind
+	ID             string
+	IncludesShared bool
+	UntilUnixNano  int64
 }
 
-func (c Candidate) Key() Key {
-	key := Key{Kind: c.Kind, ID: c.ID}
-	if c.Kind == BuildCache {
-		key.All = c.All
-		key.UntilUnixNano = c.Until.UnixNano()
+func (candidate Candidate) Key() Key {
+	key := Key{Kind: candidate.Kind, ID: candidate.ID}
+	if candidate.Kind == BuildCache {
+		key.IncludesShared = candidate.IncludesShared
+		key.UntilUnixNano = candidate.Until.UnixNano()
 	}
 	return key
 }
@@ -72,17 +72,17 @@ type Counts struct {
 }
 
 type item struct {
-	cand    Candidate
-	created time.Time
-	id      string
+	candidate Candidate
+	created   time.Time
+	id        string
 }
 
 func compareItems(a, b item) int {
-	if c := a.cand.LastUsed.Compare(b.cand.LastUsed); c != 0 {
-		return c
+	if order := a.candidate.LastUsed.Compare(b.candidate.LastUsed); order != 0 {
+		return order
 	}
-	if c := a.created.Compare(b.created); c != 0 {
-		return c
+	if order := a.created.Compare(b.created); order != 0 {
+		return order
 	}
 	return strings.Compare(a.id, b.id)
 }
@@ -92,84 +92,84 @@ func sorted(items []item) []item {
 	return items
 }
 
-func imageItem(img inventory.Image, used time.Time) item {
-	return item{cand: Candidate{Kind: Image, ID: img.ID, Tags: img.Tags, LastUsed: used}, created: img.Created, id: img.ID}
+func imageItem(image inventory.Image, used time.Time) item {
+	return item{candidate: Candidate{Kind: Image, ID: image.ID, Tags: image.Tags, LastUsed: used}, created: image.Created, id: image.ID}
 }
 
-func volumeItem(v inventory.Volume, used time.Time) item {
-	return item{cand: Candidate{Kind: Volume, ID: v.Name, LastUsed: used}, created: v.Created, id: v.Name}
+func volumeItem(volume inventory.Volume, used time.Time) item {
+	return item{candidate: Candidate{Kind: Volume, ID: volume.Name, LastUsed: used}, created: volume.Created, id: volume.Name}
 }
 
-func recordItem(r inventory.CacheRecord) item {
-	return item{cand: Candidate{Kind: BuildCache, LastUsed: r.LastUsed}, created: r.Created, id: r.ID}
+func recordItem(record inventory.CacheRecord) item {
+	return item{candidate: Candidate{Kind: BuildCache, LastUsed: record.LastUsed}, created: record.Created, id: record.ID}
 }
 
-func containerItem(c inventory.Container) item {
-	return item{cand: Candidate{Kind: Container, ID: c.ID, LastUsed: c.Created, Volumes: c.Volumes}, created: c.Created, id: c.ID}
+func containerItem(container inventory.Container) item {
+	return item{candidate: Candidate{Kind: Container, ID: container.ID, LastUsed: container.Created, Volumes: container.Volumes}, created: container.Created, id: container.ID}
 }
 
-type state struct {
-	in           Input
+type inputState struct {
+	input        Input
 	imagesInUse  map[string]bool
 	volumesInUse map[string]bool
 }
 
-func newState(in Input) state {
-	s := state{in: in, imagesInUse: map[string]bool{}, volumesInUse: map[string]bool{}}
-	for _, c := range in.Snapshot.Containers {
-		s.imagesInUse[c.ImageID] = true
-		for _, v := range c.Volumes {
-			s.volumesInUse[v] = true
+func newInputState(input Input) inputState {
+	state := inputState{input: input, imagesInUse: map[string]bool{}, volumesInUse: map[string]bool{}}
+	for _, container := range input.Snapshot.Containers {
+		state.imagesInUse[container.ImageID] = true
+		for _, volume := range container.Volumes {
+			state.volumesInUse[volume] = true
 		}
 	}
-	return s
+	return state
 }
 
 // usedAt returns the usage time and whether it is before this build. An item
 // with no entry counts as this build and is dated thisBuild.
-func (s state) usedAt(times map[string]time.Time, key string, thisBuild time.Time) (time.Time, bool) {
-	t, ok := times[key]
+func (state inputState) usedAt(times map[string]time.Time, key string, thisBuild time.Time) (used time.Time, isBeforeThisBuild bool) {
+	used, ok := times[key]
 	if !ok {
 		return thisBuild, false
 	}
-	return t, t.Before(s.in.PodStart)
+	return used, used.Before(state.input.PodStart)
 }
 
-func (s state) imagePinned(img inventory.Image) bool {
-	return s.in.KeepImages.Match(slices.Concat(img.Tags, img.Digests)...)
+func (state inputState) isImagePinned(image inventory.Image) bool {
+	return state.input.KeepImages.Match(slices.Concat(image.Tags, image.Digests)...)
 }
 
-func (s state) volumePinned(v inventory.Volume) bool {
-	return s.in.KeepVolumes.Match(v.Name)
+func (state inputState) isVolumePinned(volume inventory.Volume) bool {
+	return state.input.KeepVolumes.Match(volume.Name)
 }
 
-func tier1Record(r inventory.CacheRecord, podStart time.Time) bool {
-	return r.LastUsed.Before(podStart) && !r.InUse && !r.Shared && r.Type != inventory.CacheInternal && r.Type != inventory.CacheFrontend
+func isTier1Record(record inventory.CacheRecord, podStart time.Time) bool {
+	return record.LastUsed.Before(podStart) && !record.IsInUse && !record.IsShared && record.Type != inventory.CacheInternal && record.Type != inventory.CacheFrontend
 }
 
 // tier1Items returns the tier-1-eligible unreferenced anonymous volumes and,
 // separately, the other tier-1-eligible items, both unsorted.
-func (s state) tier1Items() (anonymous, rest []item) {
-	for _, img := range s.in.Snapshot.Images {
-		used, before := s.usedAt(s.in.Usage.Images, img.ID, time.Time{})
-		if before && !s.imagesInUse[img.ID] && !s.imagePinned(img) {
-			rest = append(rest, imageItem(img, used))
+func (state inputState) tier1Items() (anonymous, rest []item) {
+	for _, image := range state.input.Snapshot.Images {
+		used, isBeforeThisBuild := state.usedAt(state.input.Usage.Images, image.ID, time.Time{})
+		if isBeforeThisBuild && !state.imagesInUse[image.ID] && !state.isImagePinned(image) {
+			rest = append(rest, imageItem(image, used))
 		}
 	}
-	for _, v := range s.in.Snapshot.Volumes {
-		used, before := s.usedAt(s.in.Usage.Volumes, v.Name, time.Time{})
-		if !before || s.volumesInUse[v.Name] || s.volumePinned(v) {
+	for _, volume := range state.input.Snapshot.Volumes {
+		used, isBeforeThisBuild := state.usedAt(state.input.Usage.Volumes, volume.Name, time.Time{})
+		if !isBeforeThisBuild || state.volumesInUse[volume.Name] || state.isVolumePinned(volume) {
 			continue
 		}
-		if v.Anonymous {
-			anonymous = append(anonymous, volumeItem(v, used))
+		if volume.IsAnonymous {
+			anonymous = append(anonymous, volumeItem(volume, used))
 		} else {
-			rest = append(rest, volumeItem(v, used))
+			rest = append(rest, volumeItem(volume, used))
 		}
 	}
-	for _, r := range s.in.Snapshot.BuildCache {
-		if tier1Record(r, s.in.PodStart) {
-			rest = append(rest, recordItem(r))
+	for _, record := range state.input.Snapshot.BuildCache {
+		if isTier1Record(record, state.input.PodStart) {
+			rest = append(rest, recordItem(record))
 		}
 	}
 	return anonymous, rest
@@ -177,8 +177,8 @@ func (s state) tier1Items() (anonymous, rest []item) {
 
 func candidates(items []item) []Candidate {
 	out := make([]Candidate, 0, len(items))
-	for _, it := range items {
-		out = append(out, it.cand)
+	for _, queued := range items {
+		out = append(out, queued.candidate)
 	}
 	return out
 }
@@ -189,20 +189,20 @@ func candidates(items []item) []Candidate {
 func collapse(items []item, end time.Time, batch Candidate) []Candidate {
 	out := make([]Candidate, 0, len(items))
 	open := -1
-	for _, it := range items {
-		if it.cand.Kind == BuildCache {
+	for _, queued := range items {
+		if queued.candidate.Kind == BuildCache {
 			if open < 0 {
-				batch.LastUsed = it.cand.LastUsed
+				batch.LastUsed = queued.candidate.LastUsed
 				out = append(out, batch)
 				open = len(out) - 1
 			}
 			continue
 		}
 		if open >= 0 {
-			out[open].Until = it.cand.LastUsed
+			out[open].Until = queued.candidate.LastUsed
 			open = -1
 		}
-		out = append(out, it.cand)
+		out = append(out, queued.candidate)
 	}
 	if open >= 0 {
 		out[open].Until = end
@@ -213,11 +213,11 @@ func collapse(items []item, end time.Time, batch Candidate) []Candidate {
 // Leftovers returns the containers created before this pod started, in the
 // order Docker lists them. They are what an unclean shutdown left behind and
 // may still run, so their removal is forced.
-func Leftovers(in Input) []Candidate {
+func Leftovers(input Input) []Candidate {
 	var out []Candidate
-	for _, c := range in.Snapshot.Containers {
-		if c.Created.Before(in.PodStart) {
-			leftover := containerItem(c).cand
+	for _, container := range input.Snapshot.Containers {
+		if container.Created.Before(input.PodStart) {
+			leftover := containerItem(container).candidate
 			leftover.IsForced = true
 			out = append(out, leftover)
 		}
@@ -227,46 +227,46 @@ func Leftovers(in Input) []Candidate {
 
 // Tier1 returns the normal eviction queue. A build-cache prune in it is
 // bounded to free pruneBytes; 0 leaves it unbounded.
-func Tier1(in Input, pruneBytes int64) []Candidate {
-	anonymous, rest := newState(in).tier1Items()
-	batch := Candidate{Kind: BuildCache, MaxUsedBytes: pruneBound(in.Snapshot.BuildCache, pruneBytes)}
-	return append(candidates(sorted(anonymous)), collapse(sorted(rest), in.PodStart, batch)...)
+func Tier1(input Input, pruneBytes int64) []Candidate {
+	anonymous, rest := newInputState(input).tier1Items()
+	batch := Candidate{Kind: BuildCache, MaxUsedBytes: pruneBound(input.Snapshot.BuildCache, pruneBytes)}
+	return append(candidates(sorted(anonymous)), collapse(sorted(rest), input.PodStart, batch)...)
 }
 
 // Tier2 returns the emergency queue, least harmful first: this build's idle
 // cache that can be recreated, then exited containers, then its images that
 // exist only here. Its build-cache prunes are bounded like Tier1's.
-func Tier2(in Input, now time.Time, pruneBytes int64) []Candidate {
-	s := newState(in)
+func Tier2(input Input, now time.Time, pruneBytes int64) []Candidate {
+	state := newInputState(input)
 	var recreatable, exited, local []item
-	for _, img := range in.Snapshot.Images {
-		used, before := s.usedAt(in.Usage.Images, img.ID, now)
-		if before || s.imagesInUse[img.ID] || s.imagePinned(img) {
+	for _, image := range input.Snapshot.Images {
+		used, isBeforeThisBuild := state.usedAt(input.Usage.Images, image.ID, now)
+		if isBeforeThisBuild || state.imagesInUse[image.ID] || state.isImagePinned(image) {
 			continue
 		}
-		if len(img.Digests) > 0 {
-			recreatable = append(recreatable, imageItem(img, used))
+		if len(image.Digests) > 0 {
+			recreatable = append(recreatable, imageItem(image, used))
 		} else {
-			local = append(local, imageItem(img, used))
+			local = append(local, imageItem(image, used))
 		}
 	}
-	for _, v := range in.Snapshot.Volumes {
-		used, before := s.usedAt(in.Usage.Volumes, v.Name, now)
-		if v.Anonymous && !before && !s.volumesInUse[v.Name] && !s.volumePinned(v) {
-			recreatable = append(recreatable, volumeItem(v, used))
+	for _, volume := range input.Snapshot.Volumes {
+		used, isBeforeThisBuild := state.usedAt(input.Usage.Volumes, volume.Name, now)
+		if volume.IsAnonymous && !isBeforeThisBuild && !state.volumesInUse[volume.Name] && !state.isVolumePinned(volume) {
+			recreatable = append(recreatable, volumeItem(volume, used))
 		}
 	}
-	for _, r := range in.Snapshot.BuildCache {
-		if !r.InUse {
-			recreatable = append(recreatable, recordItem(r))
+	for _, record := range input.Snapshot.BuildCache {
+		if !record.IsInUse {
+			recreatable = append(recreatable, recordItem(record))
 		}
 	}
-	for _, c := range in.Snapshot.Containers {
-		if c.State == inventory.ContainerExited {
-			exited = append(exited, containerItem(c))
+	for _, container := range input.Snapshot.Containers {
+		if container.State == inventory.ContainerExited {
+			exited = append(exited, containerItem(container))
 		}
 	}
-	batch := Candidate{Kind: BuildCache, All: true, MaxUsedBytes: pruneBound(in.Snapshot.BuildCache, pruneBytes)}
+	batch := Candidate{Kind: BuildCache, IncludesShared: true, MaxUsedBytes: pruneBound(input.Snapshot.BuildCache, pruneBytes)}
 	return slices.Concat(
 		collapse(sorted(recreatable), now, batch),
 		candidates(sorted(exited)),
@@ -274,23 +274,23 @@ func Tier2(in Input, now time.Time, pruneBytes int64) []Candidate {
 	)
 }
 
-func Expired(in Input, now time.Time, maxAge time.Duration) []Candidate {
+func Expired(input Input, now time.Time, maxAge time.Duration) []Candidate {
 	cutoff := now.Add(-maxAge)
-	anonymous, rest := newState(in).tier1Items()
+	anonymous, rest := newInputState(input).tier1Items()
 	var old []item
-	for _, it := range slices.Concat(anonymous, rest) {
-		if it.cand.LastUsed.Before(cutoff) {
-			old = append(old, it)
+	for _, queued := range slices.Concat(anonymous, rest) {
+		if queued.candidate.LastUsed.Before(cutoff) {
+			old = append(old, queued)
 		}
 	}
 	out := make([]Candidate, 0, len(old))
-	cache := false
-	for _, it := range sorted(old) {
-		if it.cand.Kind != BuildCache {
-			out = append(out, it.cand)
-		} else if !cache {
-			out = append(out, Candidate{Kind: BuildCache, LastUsed: it.cand.LastUsed, Until: minTime(cutoff, in.PodStart)})
-			cache = true
+	hasCacheCandidate := false
+	for _, queued := range sorted(old) {
+		if queued.candidate.Kind != BuildCache {
+			out = append(out, queued.candidate)
+		} else if !hasCacheCandidate {
+			out = append(out, Candidate{Kind: BuildCache, LastUsed: queued.candidate.LastUsed, Until: minTime(cutoff, input.PodStart)})
+			hasCacheCandidate = true
 		}
 	}
 	return out
@@ -310,9 +310,9 @@ func pruneBound(records []inventory.CacheRecord, pruneBytes int64) int64 {
 		return 0
 	}
 	var unshared int64
-	for _, r := range records {
-		if !r.Shared {
-			unshared += r.Size
+	for _, record := range records {
+		if !record.IsShared {
+			unshared += record.Size
 		}
 	}
 	if bound := unshared - pruneBytes; bound >= 1 {
@@ -321,36 +321,36 @@ func pruneBound(records []inventory.CacheRecord, pruneBytes int64) int64 {
 	return 0
 }
 
-func Protected(in Input) Counts {
-	s := newState(in)
-	var n Counts
-	for _, img := range in.Snapshot.Images {
-		_, before := s.usedAt(in.Usage.Images, img.ID, time.Time{})
+func Protected(input Input) Counts {
+	state := newInputState(input)
+	var counts Counts
+	for _, image := range input.Snapshot.Images {
+		_, isBeforeThisBuild := state.usedAt(input.Usage.Images, image.ID, time.Time{})
 		switch {
-		case s.imagesInUse[img.ID]:
-			n.ImagesInUse++
-		case s.imagePinned(img):
-			n.Pinned++
-		case !before:
-			n.ThisBuild++
+		case state.imagesInUse[image.ID]:
+			counts.ImagesInUse++
+		case state.isImagePinned(image):
+			counts.Pinned++
+		case !isBeforeThisBuild:
+			counts.ThisBuild++
 		}
 	}
-	for _, v := range in.Snapshot.Volumes {
-		_, before := s.usedAt(in.Usage.Volumes, v.Name, time.Time{})
+	for _, volume := range input.Snapshot.Volumes {
+		_, isBeforeThisBuild := state.usedAt(input.Usage.Volumes, volume.Name, time.Time{})
 		switch {
-		case s.volumesInUse[v.Name]:
-			n.VolumesInUse++
-		case s.volumePinned(v):
-			n.Pinned++
-		case !before:
-			n.ThisBuild++
+		case state.volumesInUse[volume.Name]:
+			counts.VolumesInUse++
+		case state.isVolumePinned(volume):
+			counts.Pinned++
+		case !isBeforeThisBuild:
+			counts.ThisBuild++
 		}
 	}
-	for _, r := range in.Snapshot.BuildCache {
-		if r.InUse {
-			n.BuildCacheInUse++
+	for _, record := range input.Snapshot.BuildCache {
+		if record.IsInUse {
+			counts.BuildCacheInUse++
 		}
 	}
-	n.Containers = len(in.Snapshot.Containers)
-	return n
+	counts.Containers = len(input.Snapshot.Containers)
+	return counts
 }

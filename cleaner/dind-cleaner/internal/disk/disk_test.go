@@ -28,21 +28,21 @@ func TestRootReserve(t *testing.T) {
 }
 
 func TestRead(t *testing.T) {
-	s, err := Read(t.TempDir())
+	stat, err := Read(t.TempDir())
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if s.TotalBytes <= 0 {
-		t.Errorf("TotalBytes = %d, want > 0", s.TotalBytes)
+	if stat.TotalBytes <= 0 {
+		t.Errorf("TotalBytes = %d, want > 0", stat.TotalBytes)
 	}
-	if s.FreeBytes < 0 || s.FreeBytes > s.TotalBytes {
-		t.Errorf("FreeBytes = %d, want within [0, %d]", s.FreeBytes, s.TotalBytes)
+	if stat.FreeBytes < 0 || stat.FreeBytes > stat.TotalBytes {
+		t.Errorf("FreeBytes = %d, want within [0, %d]", stat.FreeBytes, stat.TotalBytes)
 	}
-	if s.ReservedBytes < 0 {
-		t.Errorf("ReservedBytes = %d, want >= 0", s.ReservedBytes)
+	if stat.ReservedBytes < 0 {
+		t.Errorf("ReservedBytes = %d, want >= 0", stat.ReservedBytes)
 	}
-	if s.FreeBytes+s.ReservedBytes > s.TotalBytes {
-		t.Errorf("FreeBytes %d + ReservedBytes %d exceeds TotalBytes %d", s.FreeBytes, s.ReservedBytes, s.TotalBytes)
+	if stat.FreeBytes+stat.ReservedBytes > stat.TotalBytes {
+		t.Errorf("FreeBytes %d + ReservedBytes %d exceeds TotalBytes %d", stat.FreeBytes, stat.ReservedBytes, stat.TotalBytes)
 	}
 
 	if _, err := Read(filepath.Join(t.TempDir(), "missing")); err == nil {

@@ -37,36 +37,36 @@ type Thresholds struct {
 
 // DiskThresholds are the thresholds of the data root's filesystem.
 type DiskThresholds struct {
-	Space        Thresholds
-	Inodes       Thresholds
-	InodesActive bool
+	Space     Thresholds
+	Inodes    Thresholds
+	HasInodes bool
 }
 
-func (l Level) String() string {
-	if l.Bytes > 0 {
-		return units.BytesSize(float64(l.Bytes))
+func (level Level) String() string {
+	if level.Bytes > 0 {
+		return units.BytesSize(float64(level.Bytes))
 	}
-	return strconv.FormatFloat(l.Percent, 'f', -1, 64) + "%"
+	return strconv.FormatFloat(level.Percent, 'f', -1, 64) + "%"
 }
 
-func (l Level) resolve(total int64) int64 {
-	if l.Bytes > 0 {
-		return l.Bytes
+func (level Level) resolve(total int64) int64 {
+	if level.Bytes > 0 {
+		return level.Bytes
 	}
-	return int64(float64(total) * l.Percent / 100)
+	return int64(float64(total) * level.Percent / 100)
 }
 
-func (l Levels) resolve(total int64) Thresholds {
-	return Thresholds{Min: l.Min.resolve(total), Target: l.Target.resolve(total), Emergency: l.Emergency.resolve(total)}
+func (levels Levels) resolve(total int64) Thresholds {
+	return Thresholds{Min: levels.Min.resolve(total), Target: levels.Target.resolve(total), Emergency: levels.Emergency.resolve(total)}
 }
 
-func (t Thresholds) valid(total int64) bool {
-	return 0 < t.Emergency && t.Emergency < t.Min && t.Min < t.Target && t.Target < total
+func (thresholds Thresholds) isValid(total int64) bool {
+	return 0 < thresholds.Emergency && thresholds.Emergency < thresholds.Min && thresholds.Min < thresholds.Target && thresholds.Target < total
 }
 
 func resolveResource(name string, levels Levels, total int64) (Thresholds, string) {
 	thresholds := levels.resolve(total)
-	if thresholds.valid(total) {
+	if thresholds.isValid(total) {
 		return thresholds, ""
 	}
 	note := fmt.Sprintf(
@@ -75,22 +75,22 @@ func resolveResource(name string, levels Levels, total int64) (Thresholds, strin
 	return DefaultLevels().resolve(total), note
 }
 
-func (c Config) Resolve(totalBytes, totalInodes int64) (DiskThresholds, []string) {
+func (config Config) Resolve(totalBytes, totalInodes int64) (DiskThresholds, []string) {
 	var notes []string
-	var th DiskThresholds
+	var thresholds DiskThresholds
 	var note string
-	th.Space, note = resolveResource("space", c.Space, totalBytes)
+	thresholds.Space, note = resolveResource("space", config.Space, totalBytes)
 	if note != "" {
 		notes = append(notes, note)
 	}
 	if totalInodes > 0 {
-		th.InodesActive = true
-		th.Inodes, note = resolveResource("inodes", c.Inodes, totalInodes)
+		thresholds.HasInodes = true
+		thresholds.Inodes, note = resolveResource("inodes", config.Inodes, totalInodes)
 		if note != "" {
 			notes = append(notes, note)
 		}
 	}
-	return th, notes
+	return thresholds, notes
 }
 
 func parsePercent(value string) (float64, bool) {
@@ -98,40 +98,40 @@ func parsePercent(value string) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	p, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
-	if err != nil || !(0 < p && p < 100) {
+	percent, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+	if err != nil || !(0 < percent && percent < 100) {
 		return 0, false
 	}
-	return p, true
+	return percent, true
 }
 
-func parseLevel(value string, percentOnly bool) (Level, bool) {
+func parseLevel(value string, isPercentOnly bool) (Level, bool) {
 	value = strings.TrimSpace(value)
-	if p, ok := parsePercent(value); ok {
-		return Level{Percent: p}, true
+	if percent, ok := parsePercent(value); ok {
+		return Level{Percent: percent}, true
 	}
 	// A bare number would be read as bytes, so a forgotten % sign would turn
 	// the cleaner off without a word.
-	if percentOnly || value == "" || !unicode.IsLetter(rune(value[len(value)-1])) {
+	if isPercentOnly || value == "" || !unicode.IsLetter(rune(value[len(value)-1])) {
 		return Level{}, false
 	}
-	b, err := units.RAMInBytes(value)
-	if err != nil || b <= 0 {
+	size, err := units.RAMInBytes(value)
+	if err != nil || size <= 0 {
 		return Level{}, false
 	}
-	return Level{Bytes: b}, true
+	return Level{Bytes: size}, true
 }
 
-func roundPercent(p float64) float64 {
-	return float64(int64(p*1e4+0.5)) / 1e4
+func roundPercent(percent float64) float64 {
+	return float64(int64(percent*1e4+0.5)) / 1e4
 }
 
 func deriveFromOldThreshold(value string) (Levels, bool) {
-	v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	if err != nil || !(0 < v && v < 1) {
+	threshold, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || !(0 < threshold && threshold < 1) {
 		return Levels{}, false
 	}
-	minFree := roundPercent((1 - v) * 100)
+	minFree := roundPercent((1 - threshold) * 100)
 	return Levels{
 		Min:       Level{Percent: minFree},
 		Target:    Level{Percent: roundPercent(minFree + 5)},
@@ -140,42 +140,42 @@ func deriveFromOldThreshold(value string) (Levels, bool) {
 }
 
 type levelVars struct {
-	resource     string
-	prefix       string
-	oldThreshold string
-	percentOnly  bool
+	resource      string
+	prefix        string
+	oldThreshold  string
+	isPercentOnly bool
 }
 
 // loadLevels returns the levels for one resource, notes about values that
 // were not used, and what was done with the old threshold variable, empty
 // when it is unset. The three variables are set together or not at all. With
 // none of them set the old threshold decides, and without it the defaults.
-func loadLevels(getenv func(string) string, v levelVars) (Levels, []string, string) {
-	oldValue := getenv(v.oldThreshold)
+func loadLevels(getenv func(string) string, vars levelVars) (Levels, []string, string) {
+	oldValue := getenv(vars.oldThreshold)
 	oldNote := func(outcome string) string {
 		if oldValue == "" {
 			return ""
 		}
-		return fmt.Sprintf("%s=%s %s", v.oldThreshold, oldValue, outcome)
+		return fmt.Sprintf("%s=%s %s", vars.oldThreshold, oldValue, outcome)
 	}
 
 	var parsed []Level
 	var set, unset []string
-	for _, name := range []string{v.prefix + "_MIN_FREE", v.prefix + "_TARGET_FREE", v.prefix + "_EMERGENCY_FREE"} {
+	for _, name := range []string{vars.prefix + "_MIN_FREE", vars.prefix + "_TARGET_FREE", vars.prefix + "_EMERGENCY_FREE"} {
 		value := strings.TrimSpace(getenv(name))
 		if value == "" {
 			unset = append(unset, name)
 			continue
 		}
-		level, ok := parseLevel(value, v.percentOnly)
+		level, ok := parseLevel(value, vars.isPercentOnly)
 		if !ok {
 			want := "a percentage between 0% and 100% or a size with a unit such as 5GB"
-			if v.percentOnly {
+			if vars.isPercentOnly {
 				want = "a percentage between 0% and 100%"
 			}
-			note := fmt.Sprintf("%s=%q is not %s; using default %s levels", name, getenv(name), want, v.resource)
+			note := fmt.Sprintf("%s=%q is not %s; using default %s levels", name, getenv(name), want, vars.resource)
 			return DefaultLevels(), []string{note}, oldNote(fmt.Sprintf(
-				"not used, %s is invalid and the %s levels fell back to defaults", name, v.resource))
+				"not used, %s is invalid and the %s levels fell back to defaults", name, vars.resource))
 		}
 		set = append(set, name)
 		parsed = append(parsed, level)
@@ -184,12 +184,12 @@ func loadLevels(getenv func(string) string, v levelVars) (Levels, []string, stri
 	switch {
 	case len(unset) == 0:
 		levels := Levels{Min: parsed[0], Target: parsed[1], Emergency: parsed[2]}
-		return levels, nil, oldNote(fmt.Sprintf("ignored, the %s levels are set", v.resource))
+		return levels, nil, oldNote(fmt.Sprintf("ignored, the %s levels are set", vars.resource))
 	case len(set) > 0:
 		note := fmt.Sprintf("%s set without %s; set all three %s levels or none; using default %s levels",
-			strings.Join(set, ", "), strings.Join(unset, ", "), v.resource, v.resource)
+			strings.Join(set, ", "), strings.Join(unset, ", "), vars.resource, vars.resource)
 		return DefaultLevels(), []string{note}, oldNote(fmt.Sprintf(
-			"not used, the %s levels are incomplete and fell back to defaults", v.resource))
+			"not used, the %s levels are incomplete and fell back to defaults", vars.resource))
 	case oldValue == "":
 		return DefaultLevels(), nil, ""
 	}

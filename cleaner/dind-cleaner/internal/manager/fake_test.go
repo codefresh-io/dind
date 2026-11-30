@@ -25,16 +25,16 @@ func at(minutes float64) time.Time {
 	return T0.Add(time.Duration(minutes * float64(time.Minute)))
 }
 
-func stamp(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+func stamp(at time.Time) string {
+	return at.UTC().Format(time.RFC3339Nano)
 }
 
 type fakeDocker struct {
-	snap      inventory.Snapshot
-	fail      map[string]error
-	freed     map[string]int64
-	snapErr   error
-	pruneNoop bool
+	snapshot    inventory.Snapshot
+	fail        map[string]error
+	freed       map[string]int64
+	snapErr     error
+	isPruneNoop bool
 	// pruneNoopIf, when set, makes only the prunes it matches delete nothing.
 	pruneNoopIf func(docker.PruneOptions) bool
 	// stillListed names the objects whose removal succeeds but that stay listed.
@@ -51,42 +51,42 @@ type fakeDisk struct {
 	err  error
 }
 
-func (d *fakeDisk) read() (disk.Stat, error) {
-	if d.err != nil {
-		return disk.Stat{}, d.err
+func (fake *fakeDisk) read() (disk.Stat, error) {
+	if fake.err != nil {
+		return disk.Stat{}, fake.err
 	}
-	return d.stat, nil
+	return fake.stat, nil
 }
 
-func (f *fakeDocker) Snapshot(context.Context) (inventory.Snapshot, error) {
-	f.calls = append(f.calls, "snapshot")
-	if f.snapErr != nil {
-		return inventory.Snapshot{}, f.snapErr
+func (fake *fakeDocker) Snapshot(context.Context) (inventory.Snapshot, error) {
+	fake.calls = append(fake.calls, "snapshot")
+	if fake.snapErr != nil {
+		return inventory.Snapshot{}, fake.snapErr
 	}
 	return inventory.Snapshot{
-		Images:     slices.Clone(f.snap.Images),
-		Volumes:    slices.Clone(f.snap.Volumes),
-		BuildCache: slices.Clone(f.snap.BuildCache),
-		Containers: slices.Clone(f.snap.Containers),
+		Images:     slices.Clone(fake.snapshot.Images),
+		Volumes:    slices.Clone(fake.snapshot.Volumes),
+		BuildCache: slices.Clone(fake.snapshot.BuildCache),
+		Containers: slices.Clone(fake.snapshot.Containers),
 	}, nil
 }
 
-func (f *fakeDocker) Containers(context.Context) ([]inventory.Container, error) {
-	f.calls = append(f.calls, "containers")
-	if f.snapErr != nil {
-		return nil, f.snapErr
+func (fake *fakeDocker) Containers(context.Context) ([]inventory.Container, error) {
+	fake.calls = append(fake.calls, "containers")
+	if fake.snapErr != nil {
+		return nil, fake.snapErr
 	}
-	return slices.Clone(f.snap.Containers), nil
+	return slices.Clone(fake.snapshot.Containers), nil
 }
 
-func (f *fakeDocker) ImagesByLabel(_ context.Context, label string) ([]inventory.Image, error) {
-	f.calls = append(f.calls, "images-by-label:"+label)
+func (fake *fakeDocker) ImagesByLabel(_ context.Context, label string) ([]inventory.Image, error) {
+	fake.calls = append(fake.calls, "images-by-label:"+label)
 	key, value, hasValue := strings.Cut(label, "=")
 	var out []inventory.Image
-	for _, img := range f.snap.Images {
-		v, ok := img.Labels[key]
-		if ok && (!hasValue || v == value) {
-			out = append(out, img)
+	for _, image := range fake.snapshot.Images {
+		labelValue, ok := image.Labels[key]
+		if ok && (!hasValue || labelValue == value) {
+			out = append(out, image)
 		}
 	}
 	return out, nil
@@ -94,89 +94,89 @@ func (f *fakeDocker) ImagesByLabel(_ context.Context, label string) ([]inventory
 
 // remove records call, then fails with fail[key] or runs del and, when del
 // deleted something, adds freed[key] to the fake disk.
-func (f *fakeDocker) remove(call, key string, del func() bool) error {
-	f.calls = append(f.calls, call)
-	if f.onRemove != nil {
-		f.onRemove()
+func (fake *fakeDocker) remove(call, key string, del func() bool) error {
+	fake.calls = append(fake.calls, call)
+	if fake.onRemove != nil {
+		fake.onRemove()
 	}
-	if err := f.fail[key]; err != nil {
+	if err := fake.fail[key]; err != nil {
 		return err
 	}
-	if f.stillListed[key] {
+	if fake.stillListed[key] {
 		return nil
 	}
 	if del() {
-		f.disk.stat.FreeBytes += f.freed[key]
+		fake.disk.stat.FreeBytes += fake.freed[key]
 	}
 	return nil
 }
 
-func (f *fakeDocker) RemoveImage(_ context.Context, id string) error {
-	return f.remove("rm-image:"+id, "image:"+id, func() bool {
-		f.snap.Images = slices.DeleteFunc(f.snap.Images, func(img inventory.Image) bool { return img.ID == id })
+func (fake *fakeDocker) RemoveImage(_ context.Context, id string) error {
+	return fake.remove("rm-image:"+id, "image:"+id, func() bool {
+		fake.snapshot.Images = slices.DeleteFunc(fake.snapshot.Images, func(image inventory.Image) bool { return image.ID == id })
 		return true
 	})
 }
 
-func (f *fakeDocker) RemoveVolume(_ context.Context, name string) error {
-	return f.remove("rm-volume:"+name, "volume:"+name, func() bool {
-		f.snap.Volumes = slices.DeleteFunc(f.snap.Volumes, func(v inventory.Volume) bool { return v.Name == name })
+func (fake *fakeDocker) RemoveVolume(_ context.Context, name string) error {
+	return fake.remove("rm-volume:"+name, "volume:"+name, func() bool {
+		fake.snapshot.Volumes = slices.DeleteFunc(fake.snapshot.Volumes, func(volume inventory.Volume) bool { return volume.Name == name })
 		return true
 	})
 }
 
-func (f *fakeDocker) RemoveContainer(_ context.Context, id string, o docker.RemoveContainerOptions) error {
-	call := fmt.Sprintf("rm-container:%s force=%t", id, o.Force)
-	if !o.RemoveVolumes {
+func (fake *fakeDocker) RemoveContainer(_ context.Context, id string, options docker.RemoveContainerOptions) error {
+	call := fmt.Sprintf("rm-container:%s force=%t", id, options.Force)
+	if !options.RemoveVolumes {
 		call += " keep-volumes"
 	}
-	return f.remove(call, "container:"+id, func() bool {
-		f.snap.Containers = slices.DeleteFunc(f.snap.Containers, func(c inventory.Container) bool { return c.ID == id })
+	return fake.remove(call, "container:"+id, func() bool {
+		fake.snapshot.Containers = slices.DeleteFunc(fake.snapshot.Containers, func(container inventory.Container) bool { return container.ID == id })
 		return true
 	})
 }
 
-func (f *fakeDocker) PruneBuildCache(_ context.Context, o docker.PruneOptions) (int, error) {
-	call := fmt.Sprintf("prune until=%s all=%t max=%d", stamp(o.Until), o.All, o.MaxUsedBytes)
+func (fake *fakeDocker) PruneBuildCache(_ context.Context, options docker.PruneOptions) (int, error) {
+	call := fmt.Sprintf("prune until=%s all=%t max=%d", stamp(options.Until), options.All, options.MaxUsedBytes)
 	deleted := 0
-	err := f.remove(call, pruneKey(o), func() bool {
-		if f.pruneNoop || f.pruneNoopIf != nil && f.pruneNoopIf(o) {
+	err := fake.remove(call, pruneKey(options), func() bool {
+		if fake.isPruneNoop || fake.pruneNoopIf != nil && fake.pruneNoopIf(options) {
 			return false
 		}
 		// Like BuildKit, a bounded prune deletes the oldest records only until
 		// the unshared total is within MaxUsedBytes.
 		var unshared int64
-		for _, r := range f.snap.BuildCache {
-			if !r.Shared {
-				unshared += r.Size
+		for _, record := range fake.snapshot.BuildCache {
+			if !record.IsShared {
+				unshared += record.Size
 			}
 		}
-		byAge := slices.SortedFunc(slices.Values(f.snap.BuildCache), func(a, b inventory.CacheRecord) int {
+		byAge := slices.SortedFunc(slices.Values(fake.snapshot.BuildCache), func(a, b inventory.CacheRecord) int {
 			return a.LastUsed.Compare(b.LastUsed)
 		})
 		gone := map[string]bool{}
-		for _, r := range byAge {
-			if !r.LastUsed.Before(o.Until) || o.MaxUsedBytes > 0 && unshared <= o.MaxUsedBytes {
+		for _, record := range byAge {
+			if !record.LastUsed.Before(options.Until) || options.MaxUsedBytes > 0 && unshared <= options.MaxUsedBytes {
 				continue
 			}
-			gone[r.ID] = true
-			if !r.Shared {
-				unshared -= r.Size
+			gone[record.ID] = true
+			if !record.IsShared {
+				unshared -= record.Size
 			}
 		}
-		f.snap.BuildCache = slices.DeleteFunc(f.snap.BuildCache, func(r inventory.CacheRecord) bool { return gone[r.ID] })
+		fake.snapshot.BuildCache = slices.DeleteFunc(fake.snapshot.BuildCache, func(record inventory.CacheRecord) bool { return gone[record.ID] })
 		deleted = len(gone)
 		return deleted > 0
 	})
 	return deleted, err
 }
 
-func pruneKey(o docker.PruneOptions) string {
-	return fmt.Sprintf("build-cache:%t:%s", o.All, stamp(o.Until))
+func pruneKey(options docker.PruneOptions) string {
+	return fmt.Sprintf("build-cache:%t:%s", options.All, stamp(options.Until))
 }
 
-func (f *fakeDocker) PruneNetworks(context.Context) error {
-	f.calls = append(f.calls, "prune-networks")
+func (fake *fakeDocker) PruneNetworks(context.Context) error {
+	fake.calls = append(fake.calls, "prune-networks")
 	return nil
 }
 
@@ -189,26 +189,34 @@ type recorder struct {
 
 var _ report.Reporter = (*recorder)(nil)
 
-func (r *recorder) Started(s report.StartSummary)    { r.started = append(r.started, s) }
-func (r *recorder) Evicted(e report.Eviction)        { r.evicted = append(r.evicted, e) }
-func (r *recorder) NothingLeft(n report.NothingLeft) { r.nothingLeft = append(r.nothingLeft, n) }
-func (r *recorder) Finished(s report.EndSummary)     { r.finished = append(r.finished, s) }
+func (recorder *recorder) Started(summary report.StartSummary) {
+	recorder.started = append(recorder.started, summary)
+}
+func (recorder *recorder) Evicted(eviction report.Eviction) {
+	recorder.evicted = append(recorder.evicted, eviction)
+}
+func (recorder *recorder) NothingLeft(nothingLeft report.NothingLeft) {
+	recorder.nothingLeft = append(recorder.nothingLeft, nothingLeft)
+}
+func (recorder *recorder) Finished(summary report.EndSummary) {
+	recorder.finished = append(recorder.finished, summary)
+}
 
 type clock struct {
 	t    time.Time
 	step time.Duration // opt-in: added to t after every reading
 }
 
-func (c *clock) now() time.Time {
-	t := c.t
-	c.t = c.t.Add(c.step)
+func (clock *clock) now() time.Time {
+	t := clock.t
+	clock.t = clock.t.Add(clock.step)
 	return t
 }
 
 func newManager(t *testing.T, mutate func(*Options)) (*Manager, *fakeDocker, *recorder, *clock) {
 	t.Helper()
 	statDir := t.TempDir()
-	o := Options{
+	options := Options{
 		Config:     config.Config{IdleRecheckInterval: 30 * time.Second},
 		Thresholds: config.DiskThresholds{Space: config.Thresholds{Min: 200, Target: 250, Emergency: 100}},
 		PodStart:   T0,
@@ -216,19 +224,19 @@ func newManager(t *testing.T, mutate func(*Options)) (*Manager, *fakeDocker, *re
 		StatePath:  filepath.Join(statDir, "cleaner", "state.json"),
 	}
 	if mutate != nil {
-		mutate(&o)
+		mutate(&options)
 	}
-	fd := &fakeDisk{stat: disk.Stat{TotalBytes: 1000, FreeBytes: 1000}}
-	f := &fakeDocker{fail: map[string]error{}, freed: map[string]int64{}, disk: fd}
-	rec := &recorder{}
-	clk := &clock{t: T0.Add(time.Minute)}
-	m := New(o, Deps{
-		Docker:   f,
-		Disk:     fd.read,
+	dataRoot := &fakeDisk{stat: disk.Stat{TotalBytes: 1000, FreeBytes: 1000}}
+	fake := &fakeDocker{fail: map[string]error{}, freed: map[string]int64{}, disk: dataRoot}
+	recorder := &recorder{}
+	clock := &clock{t: T0.Add(time.Minute)}
+	manager := New(options, Deps{
+		Docker:   fake,
+		Disk:     dataRoot.read,
 		Usage:    usage.New(),
-		Reporter: rec,
+		Reporter: recorder,
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now:      clk.now,
+		Now:      clock.now,
 	})
-	return m, f, rec, clk
+	return manager, fake, recorder, clock
 }

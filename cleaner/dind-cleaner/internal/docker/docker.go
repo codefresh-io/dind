@@ -59,8 +59,8 @@ type Client struct {
 	timeout time.Duration
 }
 
-func NewClient(timeout time.Duration, opts ...client.Opt) (*Client, error) {
-	api, err := client.New(append([]client.Opt{client.FromEnv}, opts...)...)
+func NewClient(timeout time.Duration, options ...client.Opt) (*Client, error) {
+	api, err := client.New(append([]client.Opt{client.FromEnv}, options...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -71,155 +71,155 @@ func IsNotFound(err error) bool {
 	return cerrdefs.IsNotFound(err)
 }
 
-func (c *Client) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, c.timeout)
+func (cli *Client) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, cli.timeout)
 }
 
-func (c *Client) Snapshot(ctx context.Context) (inventory.Snapshot, error) {
-	var snap inventory.Snapshot
+func (cli *Client) Snapshot(ctx context.Context) (inventory.Snapshot, error) {
+	var snapshot inventory.Snapshot
 	var err error
-	if snap.Images, err = c.images(ctx, client.Filters{}); err != nil {
+	if snapshot.Images, err = cli.images(ctx, client.Filters{}); err != nil {
 		return inventory.Snapshot{}, err
 	}
-	if snap.Volumes, err = c.volumes(ctx); err != nil {
+	if snapshot.Volumes, err = cli.volumes(ctx); err != nil {
 		return inventory.Snapshot{}, err
 	}
-	if snap.Containers, err = c.Containers(ctx); err != nil {
+	if snapshot.Containers, err = cli.Containers(ctx); err != nil {
 		return inventory.Snapshot{}, err
 	}
-	if snap.BuildCache, err = c.buildCache(ctx); err != nil {
+	if snapshot.BuildCache, err = cli.buildCache(ctx); err != nil {
 		return inventory.Snapshot{}, err
 	}
-	return snap, nil
+	return snapshot, nil
 }
 
-func (c *Client) images(ctx context.Context, filters client.Filters) ([]inventory.Image, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) images(ctx context.Context, filters client.Filters) ([]inventory.Image, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.ImageList(ctx, client.ImageListOptions{Filters: filters})
+	result, err := cli.api.ImageList(ctx, client.ImageListOptions{Filters: filters})
 	if err != nil {
 		return nil, err
 	}
 	var out []inventory.Image
-	for _, s := range res.Items {
-		out = append(out, toImage(s))
+	for _, item := range result.Items {
+		out = append(out, toImage(item))
 	}
 	return out, nil
 }
 
-func (c *Client) volumes(ctx context.Context) ([]inventory.Volume, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) volumes(ctx context.Context) ([]inventory.Volume, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.VolumeList(ctx, client.VolumeListOptions{})
+	result, err := cli.api.VolumeList(ctx, client.VolumeListOptions{})
 	if err != nil {
 		return nil, err
 	}
 	var out []inventory.Volume
-	for _, v := range res.Items {
-		out = append(out, toVolume(v))
+	for _, item := range result.Items {
+		out = append(out, toVolume(item))
 	}
 	return out, nil
 }
 
-func (c *Client) buildCache(ctx context.Context) ([]inventory.CacheRecord, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) buildCache(ctx context.Context) ([]inventory.CacheRecord, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.DiskUsage(ctx, client.DiskUsageOptions{BuildCache: true, Verbose: true})
+	result, err := cli.api.DiskUsage(ctx, client.DiskUsageOptions{BuildCache: true, Verbose: true})
 	if err != nil {
 		return nil, err
 	}
 	var out []inventory.CacheRecord
-	for _, r := range res.BuildCache.Items {
-		out = append(out, toCacheRecord(r))
+	for _, record := range result.BuildCache.Items {
+		out = append(out, toCacheRecord(record))
 	}
 	return out, nil
 }
 
-func (c *Client) Containers(ctx context.Context) ([]inventory.Container, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) Containers(ctx context.Context) ([]inventory.Container, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	result, err := cli.api.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}
 	var out []inventory.Container
-	for _, s := range res.Items {
-		out = append(out, toContainer(s))
+	for _, item := range result.Items {
+		out = append(out, toContainer(item))
 	}
 	return out, nil
 }
 
-func (c *Client) ContainerImage(ctx context.Context, containerID string) (string, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) ContainerImage(ctx context.Context, containerID string) (string, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	result, err := cli.api.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
 		return "", err
 	}
-	return res.Container.Image, nil
+	return result.Container.Image, nil
 }
 
-func (c *Client) ImageID(ctx context.Context, ref string) (string, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) ImageID(ctx context.Context, ref string) (string, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.ImageInspect(ctx, ref)
+	result, err := cli.api.ImageInspect(ctx, ref)
 	if err != nil {
 		return "", err
 	}
-	return res.ID, nil
+	return result.ID, nil
 }
 
-func (c *Client) ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error) {
-	return c.images(ctx, client.Filters{}.Add("label", label))
+func (cli *Client) ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error) {
+	return cli.images(ctx, client.Filters{}.Add("label", label))
 }
 
-func (c *Client) RemoveImage(ctx context.Context, id string) error {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) RemoveImage(ctx context.Context, id string) error {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	_, err := c.api.ImageRemove(ctx, id, client.ImageRemoveOptions{Force: true, PruneChildren: true})
+	_, err := cli.api.ImageRemove(ctx, id, client.ImageRemoveOptions{Force: true, PruneChildren: true})
 	return err
 }
 
-func (c *Client) RemoveVolume(ctx context.Context, name string) error {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) RemoveVolume(ctx context.Context, name string) error {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	_, err := c.api.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
+	_, err := cli.api.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
 	return err
 }
 
-func (c *Client) RemoveContainer(ctx context.Context, id string, o RemoveContainerOptions) error {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) RemoveContainer(ctx context.Context, id string, options RemoveContainerOptions) error {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	_, err := c.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{RemoveVolumes: o.RemoveVolumes, Force: o.Force})
+	_, err := cli.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{RemoveVolumes: options.RemoveVolumes, Force: options.Force})
 	return err
 }
 
-func (c *Client) PruneBuildCache(ctx context.Context, o PruneOptions) (int, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) PruneBuildCache(ctx context.Context, options PruneOptions) (int, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	res, err := c.api.BuildCachePrune(ctx, client.BuildCachePruneOptions{
-		All:          o.All,
-		MaxUsedSpace: o.MaxUsedBytes,
-		Filters:      client.Filters{}.Add("until", stamp(o.Until)),
+	result, err := cli.api.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+		All:          options.All,
+		MaxUsedSpace: options.MaxUsedBytes,
+		Filters:      client.Filters{}.Add("until", stamp(options.Until)),
 	})
 	if err != nil {
 		return 0, err
 	}
-	return len(res.Report.CachesDeleted), nil
+	return len(result.Report.CachesDeleted), nil
 }
 
-func (c *Client) PruneNetworks(ctx context.Context) error {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) PruneNetworks(ctx context.Context) error {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
-	_, err := c.api.NetworkPrune(ctx, client.NetworkPruneOptions{})
+	_, err := cli.api.NetworkPrune(ctx, client.NetworkPruneOptions{})
 	return err
 }
 
 // Events follows the events of the given types. It is not bounded by the
 // call timeout: the sequence lasts as long as ctx. When the stream breaks,
 // the sequence yields the error and ends.
-func (c *Client) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[Event, error] {
-	return c.events(ctx, client.EventsListOptions{
+func (cli *Client) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[Event, error] {
+	return cli.events(ctx, client.EventsListOptions{
 		Since:   stamp(since),
 		Filters: client.Filters{}.Add("type", types...),
 	})
@@ -228,11 +228,11 @@ func (c *Client) Events(ctx context.Context, since time.Time, types ...string) i
 // Replay is not filtered by type, so the caller can tell whether Docker's
 // event buffer was full. Docker ends a request with until by itself, so the
 // call timeout bounds it.
-func (c *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, error) {
-	ctx, cancel := c.withTimeout(ctx)
+func (cli *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, error) {
+	ctx, cancel := cli.withTimeout(ctx)
 	defer cancel()
 	var out []Event
-	for event, err := range c.events(ctx, client.EventsListOptions{Since: stamp(since), Until: stamp(until)}) {
+	for event, err := range cli.events(ctx, client.EventsListOptions{Since: stamp(since), Until: stamp(until)}) {
 		if err != nil {
 			return nil, err
 		}
@@ -243,18 +243,18 @@ func (c *Client) Replay(ctx context.Context, since, until time.Time) ([]Event, e
 
 // events yields the events of one request. The end of a bounded request is
 // not an error. The request is cancelled when the caller stops ranging.
-func (c *Client) events(ctx context.Context, opts client.EventsListOptions) iter.Seq2[Event, error] {
+func (cli *Client) events(ctx context.Context, options client.EventsListOptions) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		res := c.api.Events(ctx, opts)
+		result := cli.api.Events(ctx, options)
 		for {
 			select {
-			case m := <-res.Messages:
-				if !yield(toEvent(m), nil) {
+			case message := <-result.Messages:
+				if !yield(toEvent(message), nil) {
 					return
 				}
-			case err := <-res.Err:
+			case err := <-result.Err:
 				if err != nil && !errors.Is(err, io.EOF) {
 					yield(Event{}, err)
 				}

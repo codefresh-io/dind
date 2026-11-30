@@ -15,10 +15,10 @@ const exportImagesLabel = "io.codefresh.operationName=Exporting volume data"
 // it is done the remaining Docker steps are skipped.
 func (manager *Manager) Shutdown(ctx context.Context) {
 	manager.saveState()
-	var sum report.EndSummary
+	var summary report.EndSummary
 	for _, step := range []func(context.Context){
-		func(ctx context.Context) { sum.ContainersRemoved = manager.removeAllContainers(ctx) },
-		func(ctx context.Context) { sum.ExportImagesRemoved = manager.removeExportImages(ctx) },
+		func(ctx context.Context) { summary.ContainersRemoved = manager.removeAllContainers(ctx) },
+		func(ctx context.Context) { summary.ExportImagesRemoved = manager.removeExportImages(ctx) },
 		manager.pruneNetworks,
 	} {
 		if ctx.Err() != nil {
@@ -28,9 +28,9 @@ func (manager *Manager) Shutdown(ctx context.Context) {
 		step(ctx)
 	}
 	stat, _ := manager.diskStat()
-	sum.Tiers = maps.Clone(manager.totals)
-	sum.FreeBytes = stat.FreeBytes
-	manager.reporter.Finished(sum)
+	summary.Tiers = maps.Clone(manager.totals)
+	summary.FreeBytes = stat.FreeBytes
+	manager.reporter.Finished(summary)
 }
 
 // removeAllContainers lists only containers: shutdown has a hard deadline,
@@ -43,16 +43,16 @@ func (manager *Manager) removeAllContainers(ctx context.Context) int {
 		return 0
 	}
 	removed := 0
-	for _, c := range containers {
+	for _, container := range containers {
 		if ctx.Err() != nil {
 			return removed
 		}
-		if manager.config.DryRun {
-			manager.logger.Info("would remove container", "id", c.ID)
+		if manager.config.IsDryRun {
+			manager.logger.Info("would remove container", "id", container.ID)
 			continue
 		}
-		if err := manager.removeContainer(ctx, c.ID, c.Volumes, true); err != nil {
-			manager.logger.Warn("cannot remove container", "id", c.ID, "error", err)
+		if err := manager.removeContainer(ctx, container.ID, container.Volumes, true); err != nil {
+			manager.logger.Warn("cannot remove container", "id", container.ID, "error", err)
 			continue
 		}
 		removed++
@@ -67,19 +67,19 @@ func (manager *Manager) removeExportImages(ctx context.Context) int {
 		return 0
 	}
 	removed := 0
-	for _, img := range images {
+	for _, image := range images {
 		if ctx.Err() != nil {
 			return removed
 		}
-		if manager.config.KeepImages.Match(slices.Concat(img.Tags, img.Digests)...) {
+		if manager.config.KeepImages.Match(slices.Concat(image.Tags, image.Digests)...) {
 			continue
 		}
-		if manager.config.DryRun {
-			manager.logger.Info("would remove image", "id", img.ID, "label", exportImagesLabel)
+		if manager.config.IsDryRun {
+			manager.logger.Info("would remove image", "id", image.ID, "label", exportImagesLabel)
 			continue
 		}
-		if err := manager.docker.RemoveImage(ctx, img.ID); err != nil {
-			manager.logger.Warn("cannot remove image", "id", img.ID, "error", err)
+		if err := manager.docker.RemoveImage(ctx, image.ID); err != nil {
+			manager.logger.Warn("cannot remove image", "id", image.ID, "error", err)
 			continue
 		}
 		removed++
@@ -88,7 +88,7 @@ func (manager *Manager) removeExportImages(ctx context.Context) int {
 }
 
 func (manager *Manager) pruneNetworks(ctx context.Context) {
-	if manager.config.DryRun {
+	if manager.config.IsDryRun {
 		manager.logger.Info("would prune unused networks")
 		return
 	}

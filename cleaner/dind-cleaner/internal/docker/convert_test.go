@@ -13,19 +13,19 @@ import (
 )
 
 func TestConvert(t *testing.T) {
-	img := toImage(image.Summary{ID: "sha256:a", RepoTags: []string{"<none>:<none>", "a:1"},
+	converted := toImage(image.Summary{ID: "sha256:a", RepoTags: []string{"<none>:<none>", "a:1"},
 		RepoDigests: []string{"<none>@<none>"}, Created: 1700000000})
-	if len(img.Tags) != 1 || img.Tags[0] != "a:1" {
-		t.Errorf("Tags = %v, want [a:1]", img.Tags)
+	if len(converted.Tags) != 1 || converted.Tags[0] != "a:1" {
+		t.Errorf("Tags = %v, want [a:1]", converted.Tags)
 	}
-	if len(img.Digests) != 0 {
-		t.Errorf("Digests = %v, want none", img.Digests)
+	if len(converted.Digests) != 0 {
+		t.Errorf("Digests = %v, want none", converted.Digests)
 	}
-	if !img.Created.Equal(time.Unix(1700000000, 0)) {
-		t.Errorf("Created = %v, want %v", img.Created, time.Unix(1700000000, 0))
+	if !converted.Created.Equal(time.Unix(1700000000, 0)) {
+		t.Errorf("Created = %v, want %v", converted.Created, time.Unix(1700000000, 0))
 	}
-	if img.ID != "sha256:a" {
-		t.Errorf("ID = %q, want sha256:a", img.ID)
+	if converted.ID != "sha256:a" {
+		t.Errorf("ID = %q, want sha256:a", converted.ID)
 	}
 
 	digested := toImage(image.Summary{ID: "sha256:b", RepoDigests: []string{"r/a@sha256:ff"}})
@@ -35,13 +35,13 @@ func TestConvert(t *testing.T) {
 
 	vol := toVolume(volume.Volume{Name: "v", CreatedAt: "2026-11-27T10:00:00Z",
 		Labels: map[string]string{"com.docker.volume.anonymous": ""}})
-	if !vol.Anonymous {
+	if !vol.IsAnonymous {
 		t.Error("volume with the anonymous label: Anonymous = false")
 	}
 	if want := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC); !vol.Created.Equal(want) {
 		t.Errorf("volume Created = %v, want %v", vol.Created, want)
 	}
-	if named := toVolume(volume.Volume{Name: "n"}); named.Anonymous {
+	if named := toVolume(volume.Volume{Name: "n"}); named.IsAnonymous {
 		t.Error("volume without the label: Anonymous = true")
 	}
 	if bad := toVolume(volume.Volume{Name: "v", CreatedAt: "garbage"}); !bad.Created.IsZero() {
@@ -61,28 +61,28 @@ func TestConvert(t *testing.T) {
 	}
 
 	created := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
-	rec := toCacheRecord(build.CacheRecord{ID: "r", Type: "regular", Size: 5, CreatedAt: created, LastUsedAt: nil})
-	if !rec.LastUsed.Equal(created) {
-		t.Errorf("cache record without LastUsedAt: LastUsed = %v, want %v", rec.LastUsed, created)
+	record := toCacheRecord(build.CacheRecord{ID: "r", Type: "regular", Size: 5, CreatedAt: created, LastUsedAt: nil})
+	if !record.LastUsed.Equal(created) {
+		t.Errorf("cache record without LastUsedAt: LastUsed = %v, want %v", record.LastUsed, created)
 	}
-	if rec.ID != "r" || rec.Type != "regular" || rec.Size != 5 || !rec.Created.Equal(created) {
-		t.Errorf("cache record = %+v", rec)
+	if record.ID != "r" || record.Type != "regular" || record.Size != 5 || !record.Created.Equal(created) {
+		t.Errorf("cache record = %+v", record)
 	}
 	used := created.Add(time.Hour)
-	rec = toCacheRecord(build.CacheRecord{ID: "r", CreatedAt: created, LastUsedAt: &used, InUse: true, Shared: true})
-	if !rec.LastUsed.Equal(used) {
-		t.Errorf("cache record with LastUsedAt: LastUsed = %v, want %v", rec.LastUsed, used)
+	record = toCacheRecord(build.CacheRecord{ID: "r", CreatedAt: created, LastUsedAt: &used, InUse: true, Shared: true})
+	if !record.LastUsed.Equal(used) {
+		t.Errorf("cache record with LastUsedAt: LastUsed = %v, want %v", record.LastUsed, used)
 	}
-	if !rec.InUse || !rec.Shared {
-		t.Errorf("cache record flags = InUse %t, Shared %t, want both true", rec.InUse, rec.Shared)
+	if !record.IsInUse || !record.IsShared {
+		t.Errorf("cache record flags = InUse %t, Shared %t, want both true", record.IsInUse, record.IsShared)
 	}
 
-	ev := toEvent(events.Message{Type: events.ContainerEventType, Action: events.ActionCreate,
+	event := toEvent(events.Message{Type: events.ContainerEventType, Action: events.ActionCreate,
 		Actor:    events.Actor{ID: "c1", Attributes: map[string]string{"image": "alpine:3.20"}},
 		TimeNano: 1700000000123456789})
-	if ev.Type != "container" || ev.Action != "create" || ev.ID != "c1" || ev.Image != "alpine:3.20" ||
-		!ev.Time.Equal(time.Unix(0, 1700000000123456789)) {
-		t.Errorf("event = %+v", ev)
+	if event.Type != "container" || event.Action != "create" || event.ID != "c1" || event.Image != "alpine:3.20" ||
+		!event.Time.Equal(time.Unix(0, 1700000000123456789)) {
+		t.Errorf("event = %+v", event)
 	}
 
 	if got, want := stamp(time.Unix(1700000000, 5)), "1700000000.000000005"; got != want {

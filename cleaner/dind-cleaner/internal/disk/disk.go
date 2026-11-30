@@ -20,28 +20,28 @@ const assumedReserveDivisor = 20
 // that figure was measured. A filesystem filled into its reserve reports no
 // available space, and ReservedBytes is then only what is left of the
 // reserve, so the reserve is assumed to be at least ext4's default.
-func (s Stat) RootReserve() (bytes int64, isMeasured bool) {
-	if s.FreeBytes > 0 {
-		return s.ReservedBytes, true
+func (stat Stat) RootReserve() (bytes int64, isMeasured bool) {
+	if stat.FreeBytes > 0 {
+		return stat.ReservedBytes, true
 	}
-	return max(s.ReservedBytes, s.TotalBytes/assumedReserveDivisor), false
+	return max(stat.ReservedBytes, stat.TotalBytes/assumedReserveDivisor), false
 }
 
 func Read(path string) (Stat, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(path, &fs); err != nil {
+	var statfs syscall.Statfs_t
+	if err := syscall.Statfs(path, &statfs); err != nil {
 		return Stat{}, fmt.Errorf("statfs %s: %w", path, err)
 	}
-	bsize := int64(fs.Bsize)
-	reserved := (int64(fs.Bfree) - int64(fs.Bavail)) * bsize
+	blockSize := int64(statfs.Bsize)
+	reserved := (int64(statfs.Bfree) - int64(statfs.Bavail)) * blockSize
 	if reserved < 0 {
 		reserved = 0
 	}
 	return Stat{
-		TotalBytes:    int64(fs.Blocks) * bsize,
-		FreeBytes:     int64(fs.Bavail) * bsize,
+		TotalBytes:    int64(statfs.Blocks) * blockSize,
+		FreeBytes:     int64(statfs.Bavail) * blockSize,
 		ReservedBytes: reserved,
-		TotalInodes:   int64(fs.Files),
-		FreeInodes:    int64(fs.Ffree),
+		TotalInodes:   int64(statfs.Files),
+		FreeInodes:    int64(statfs.Ffree),
 	}, nil
 }

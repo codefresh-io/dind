@@ -22,8 +22,8 @@ type Docker interface {
 	ImagesByLabel(ctx context.Context, label string) ([]inventory.Image, error)
 	RemoveImage(ctx context.Context, id string) error
 	RemoveVolume(ctx context.Context, name string) error
-	RemoveContainer(ctx context.Context, id string, o docker.RemoveContainerOptions) error
-	PruneBuildCache(ctx context.Context, o docker.PruneOptions) (deleted int, err error)
+	RemoveContainer(ctx context.Context, id string, options docker.RemoveContainerOptions) error
+	PruneBuildCache(ctx context.Context, options docker.PruneOptions) (deleted int, err error)
 	PruneNetworks(ctx context.Context) error
 }
 
@@ -58,15 +58,15 @@ type Manager struct {
 	logger   *slog.Logger
 	now      func() time.Time
 
-	woken atomic.Bool
+	isWoken atomic.Bool
 
-	idle bool
+	isIdle bool
 	// lastPass is when the pass that entered or renewed idle ended.
 	// lastBelowEmergency is whether space was below emergency then, cleared by
 	// any Tick that sees it recover, so each drop below emergency wakes idle
 	// once.
-	lastPass           time.Time
-	lastBelowEmergency bool
+	lastPass          time.Time
+	wasBelowEmergency bool
 
 	lastSweep     time.Time
 	lastSaveTried time.Time
@@ -91,7 +91,7 @@ func New(options Options, deps Deps) *Manager {
 	}
 }
 
-func (manager *Manager) Wake() { manager.woken.Store(true) }
+func (manager *Manager) Wake() { manager.isWoken.Store(true) }
 
 // diskStat reads the data root's filesystem. A failure is logged here, so
 // callers only decide how to go on without the figures.
@@ -114,33 +114,33 @@ func (manager *Manager) Tick(ctx context.Context) {
 			manager.sweep(ctx, now)
 		}
 	}
-	p := policy.Assess(stat, manager.thresholds)
-	if !p.BelowEmergency {
-		manager.lastBelowEmergency = false
+	pressure := policy.Assess(stat, manager.thresholds)
+	if !pressure.IsBelowEmergency {
+		manager.wasBelowEmergency = false
 	}
-	if !p.BelowMin {
-		manager.idle = false
+	if !pressure.IsBelowMin {
+		manager.isIdle = false
 		return
 	}
-	if manager.idle && !manager.recheckDue(p) {
+	if manager.isIdle && !manager.isRecheckDue(pressure) {
 		return
 	}
 
-	woken := manager.woken.Swap(false)
-	res := manager.pass(ctx)
-	switch res.outcome {
+	wasWoken := manager.isWoken.Swap(false)
+	result := manager.pass(ctx)
+	switch result.outcome {
 	case met:
-		manager.idle = false
+		manager.isIdle = false
 	case exhausted:
-		if !manager.idle {
-			manager.reporter.NothingLeft(report.NothingLeft{Disk: res.stat, Counts: policy.Protected(res.input)})
+		if !manager.isIdle {
+			manager.reporter.NothingLeft(report.NothingLeft{Disk: result.stat, Counts: policy.Protected(result.input)})
 		}
-		manager.idle = true
+		manager.isIdle = true
 		manager.lastPass = manager.now()
-		manager.lastBelowEmergency = res.pressure.BelowEmergency
+		manager.wasBelowEmergency = result.pressure.IsBelowEmergency
 	case failed, stopped:
-		if woken {
-			manager.woken.Store(true)
+		if wasWoken {
+			manager.isWoken.Store(true)
 		}
 	}
 }
@@ -148,7 +148,7 @@ func (manager *Manager) Tick(ctx context.Context) {
 // saveIfDue writes the state file when it has changed, at most once per
 // Config.StateWriteInterval. A failed write waits for the next interval too.
 func (manager *Manager) saveIfDue() {
-	if !manager.usage.Dirty() {
+	if !manager.usage.IsDirty() {
 		return
 	}
 	now := manager.now()
@@ -169,9 +169,9 @@ func (manager *Manager) saveState() {
 // or was removed may have freed an image or volume, but a build can end
 // containers every second, so those wakes are spaced by
 // Config.WakeRecheckInterval.
-func (manager *Manager) recheckDue(p policy.Pressure) bool {
+func (manager *Manager) isRecheckDue(pressure policy.Pressure) bool {
 	sinceLastPass := manager.now().Sub(manager.lastPass)
-	return (p.BelowEmergency && !manager.lastBelowEmergency) ||
+	return (pressure.IsBelowEmergency && !manager.wasBelowEmergency) ||
 		sinceLastPass >= manager.config.IdleRecheckInterval ||
-		(manager.woken.Load() && sinceLastPass >= manager.config.WakeRecheckInterval)
+		(manager.isWoken.Load() && sinceLastPass >= manager.config.WakeRecheckInterval)
 }

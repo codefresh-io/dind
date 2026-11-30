@@ -250,8 +250,8 @@ func (tracker *Tracker) imageID(ctx context.Context, ref string) (string, error)
 	return id, nil
 }
 
-func wait(ctx context.Context, d time.Duration) bool {
-	timer := time.NewTimer(d)
+func wait(ctx context.Context, delay time.Duration) (hasElapsed bool) {
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

@@ -27,18 +27,18 @@ type fakeResolver struct {
 	imageIDCalled int
 }
 
-func (f *fakeResolver) ContainerImage(_ context.Context, id string) (string, error) {
-	if img, ok := f.containers[id]; ok {
+func (resolver *fakeResolver) ContainerImage(_ context.Context, id string) (string, error) {
+	if img, ok := resolver.containers[id]; ok {
 		return img, nil
 	}
 	return "", fmt.Errorf("container %s: %w", id, notFound{})
 }
 
-func (f *fakeResolver) ImageID(_ context.Context, ref string) (string, error) {
-	f.mu.Lock()
-	f.imageIDCalled++
-	f.mu.Unlock()
-	if id, ok := f.images[ref]; ok {
+func (resolver *fakeResolver) ImageID(_ context.Context, ref string) (string, error) {
+	resolver.mu.Lock()
+	resolver.imageIDCalled++
+	resolver.mu.Unlock()
+	if id, ok := resolver.images[ref]; ok {
 		return id, nil
 	}
 	return "", fmt.Errorf("image %s: %w", ref, notFound{})
@@ -56,8 +56,8 @@ func newResolver() *fakeResolver {
 	}
 }
 
-func ev(typ, action, id string) docker.Event {
-	return docker.Event{Type: typ, Action: action, ID: id, Time: t0}
+func event(eventType, action, id string) docker.Event {
+	return docker.Event{Type: eventType, Action: action, ID: id, Time: t0}
 }
 
 func apply(ctx context.Context, log *usage.Log, resolver Resolver, event docker.Event) (bool, error) {
@@ -68,97 +68,97 @@ func TestApply(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name       string
-		ev         docker.Event
+		event      docker.Event
 		image, vol string
 	}{
-		{"container create", ev("container", "create", "c1"), "sha256:img", ""},
-		{"container start", ev("container", "start", "c1"), "sha256:img", ""},
-		{"image pull", ev("image", "pull", "alpine:3.20"), "sha256:alp", ""},
-		{"image tag by name", ev("image", "tag", "alpine:3.20"), "sha256:alp", ""},
-		{"image load", ev("image", "load", "alpine:3.20"), "sha256:alp", ""},
-		{"image import", ev("image", "import", "alpine:3.20"), "sha256:alp", ""},
-		{"image push", ev("image", "push", "alpine:3.20"), "sha256:alp", ""},
-		{"image save", ev("image", "save", "alpine:3.20"), "sha256:alp", ""},
-		{"volume create", ev("volume", "create", "v"), "", "v"},
-		{"volume mount", ev("volume", "mount", "v"), "", "v"},
-		{"volume unmount", ev("volume", "unmount", "v"), "", "v"},
+		{"container create", event("container", "create", "c1"), "sha256:img", ""},
+		{"container start", event("container", "start", "c1"), "sha256:img", ""},
+		{"image pull", event("image", "pull", "alpine:3.20"), "sha256:alp", ""},
+		{"image tag by name", event("image", "tag", "alpine:3.20"), "sha256:alp", ""},
+		{"image load", event("image", "load", "alpine:3.20"), "sha256:alp", ""},
+		{"image import", event("image", "import", "alpine:3.20"), "sha256:alp", ""},
+		{"image push", event("image", "push", "alpine:3.20"), "sha256:alp", ""},
+		{"image save", event("image", "save", "alpine:3.20"), "sha256:alp", ""},
+		{"volume create", event("volume", "create", "v"), "", "v"},
+		{"volume mount", event("volume", "mount", "v"), "", "v"},
+		{"volume unmount", event("volume", "unmount", "v"), "", "v"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			l := usage.New()
-			wake, err := apply(ctx, l, newResolver(), tc.ev)
-			if err != nil || wake {
-				t.Fatalf("wake=%v err=%v", wake, err)
+			usageLog := usage.New()
+			shouldWake, err := apply(ctx, usageLog, newResolver(), tc.event)
+			if err != nil || shouldWake {
+				t.Fatalf("wake=%v err=%v", shouldWake, err)
 			}
-			v := l.View()
+			view := usageLog.View()
 			if tc.image != "" {
-				if len(v.Images) != 1 || !v.Images[tc.image].Equal(t0) {
-					t.Fatalf("images = %v", v.Images)
+				if len(view.Images) != 1 || !view.Images[tc.image].Equal(t0) {
+					t.Fatalf("images = %v", view.Images)
 				}
-			} else if len(v.Images) != 0 {
-				t.Fatalf("images = %v", v.Images)
+			} else if len(view.Images) != 0 {
+				t.Fatalf("images = %v", view.Images)
 			}
 			if tc.vol != "" {
-				if len(v.Volumes) != 1 || !v.Volumes[tc.vol].Equal(t0) {
-					t.Fatalf("volumes = %v", v.Volumes)
+				if len(view.Volumes) != 1 || !view.Volumes[tc.vol].Equal(t0) {
+					t.Fatalf("volumes = %v", view.Volumes)
 				}
-			} else if len(v.Volumes) != 0 {
-				t.Fatalf("volumes = %v", v.Volumes)
+			} else if len(view.Volumes) != 0 {
+				t.Fatalf("volumes = %v", view.Volumes)
 			}
 		})
 	}
 
 	t.Run("image tag by ID skips resolution", func(t *testing.T) {
-		l := usage.New()
-		r := newResolver()
-		if _, err := apply(ctx, l, r, ev("image", "tag", "sha256:xyz")); err != nil {
+		usageLog := usage.New()
+		resolver := newResolver()
+		if _, err := apply(ctx, usageLog, resolver, event("image", "tag", "sha256:xyz")); err != nil {
 			t.Fatal(err)
 		}
-		if !l.View().Images["sha256:xyz"].Equal(t0) || r.imageIDCalled != 0 {
-			t.Fatalf("images = %v, ImageID calls = %d", l.View().Images, r.imageIDCalled)
+		if !usageLog.View().Images["sha256:xyz"].Equal(t0) || resolver.imageIDCalled != 0 {
+			t.Fatalf("images = %v, ImageID calls = %d", usageLog.View().Images, resolver.imageIDCalled)
 		}
 	})
 
 	t.Run("deletes drop entries", func(t *testing.T) {
-		l := usage.New()
-		l.TouchImage("sha256:img", t0)
-		l.TouchVolume("v", t0)
-		if _, err := apply(ctx, l, newResolver(), ev("image", "delete", "sha256:img")); err != nil {
+		usageLog := usage.New()
+		usageLog.TouchImage("sha256:img", t0)
+		usageLog.TouchVolume("v", t0)
+		if _, err := apply(ctx, usageLog, newResolver(), event("image", "delete", "sha256:img")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := apply(ctx, l, newResolver(), ev("volume", "destroy", "v")); err != nil {
+		if _, err := apply(ctx, usageLog, newResolver(), event("volume", "destroy", "v")); err != nil {
 			t.Fatal(err)
 		}
-		if v := l.View(); len(v.Images) != 0 || len(v.Volumes) != 0 {
-			t.Fatalf("view = %+v", v)
+		if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 {
+			t.Fatalf("view = %+v", view)
 		}
 	})
 
 	for _, action := range []string{"die", "destroy"} {
 		t.Run("container "+action+" wakes", func(t *testing.T) {
-			l := usage.New()
-			wake, err := apply(ctx, l, newResolver(), ev("container", action, "c1"))
-			if err != nil || !wake {
-				t.Fatalf("wake=%v err=%v", wake, err)
+			usageLog := usage.New()
+			shouldWake, err := apply(ctx, usageLog, newResolver(), event("container", action, "c1"))
+			if err != nil || !shouldWake {
+				t.Fatalf("wake=%v err=%v", shouldWake, err)
 			}
-			if v := l.View(); len(v.Images) != 0 || len(v.Volumes) != 0 {
-				t.Fatalf("view = %+v", v)
+			if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 {
+				t.Fatalf("view = %+v", view)
 			}
 		})
 	}
 
-	for _, e := range []docker.Event{
-		ev("image", "untag", "sha256:img"),
-		ev("container", "attach", "c1"),
-		ev("network", "connect", "n1"),
+	for _, event := range []docker.Event{
+		event("image", "untag", "sha256:img"),
+		event("container", "attach", "c1"),
+		event("network", "connect", "n1"),
 	} {
-		t.Run(e.Type+" "+e.Action+" ignored", func(t *testing.T) {
-			l := usage.New()
-			wake, err := apply(ctx, l, newResolver(), e)
-			if err != nil || wake {
-				t.Fatalf("wake=%v err=%v", wake, err)
+		t.Run(event.Type+" "+event.Action+" ignored", func(t *testing.T) {
+			usageLog := usage.New()
+			shouldWake, err := apply(ctx, usageLog, newResolver(), event)
+			if err != nil || shouldWake {
+				t.Fatalf("wake=%v err=%v", shouldWake, err)
 			}
-			if v := l.View(); len(v.Images) != 0 || len(v.Volumes) != 0 {
-				t.Fatalf("view = %+v", v)
+			if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 {
+				t.Fatalf("view = %+v", view)
 			}
 		})
 	}
@@ -166,47 +166,47 @@ func TestApply(t *testing.T) {
 
 func TestApplyContainerGoneFallsBackToImageName(t *testing.T) {
 	ctx := context.Background()
-	e := ev("container", "create", "c2")
-	e.Image = "alpine:3.20"
+	event := event("container", "create", "c2")
+	event.Image = "alpine:3.20"
 
-	l := usage.New()
-	wake, err := apply(ctx, l, newResolver(), e)
-	if err != nil || wake {
-		t.Fatalf("wake=%v err=%v", wake, err)
+	usageLog := usage.New()
+	shouldWake, err := apply(ctx, usageLog, newResolver(), event)
+	if err != nil || shouldWake {
+		t.Fatalf("wake=%v err=%v", shouldWake, err)
 	}
-	if !l.View().Images["sha256:alp"].Equal(t0) {
-		t.Fatalf("images = %v", l.View().Images)
+	if !usageLog.View().Images["sha256:alp"].Equal(t0) {
+		t.Fatalf("images = %v", usageLog.View().Images)
 	}
 
-	l = usage.New()
-	e.Image = "missing:1"
-	if _, err := apply(ctx, l, newResolver(), e); err == nil {
+	usageLog = usage.New()
+	event.Image = "missing:1"
+	if _, err := apply(ctx, usageLog, newResolver(), event); err == nil {
 		t.Fatal("expected an error")
 	}
-	if v := l.View(); len(v.Images) != 0 {
-		t.Fatalf("images = %v", v.Images)
+	if view := usageLog.View(); len(view.Images) != 0 {
+		t.Fatalf("images = %v", view.Images)
 	}
 }
 
 func TestApplyContainerInspectFailureFallsBackToImageName(t *testing.T) {
-	e := ev("container", "start", "c1")
-	e.Image = "alpine:3.20"
-	l := usage.New()
-	if _, err := apply(context.Background(), l, timeoutResolver{newResolver()}, e); err != nil {
+	event := event("container", "start", "c1")
+	event.Image = "alpine:3.20"
+	usageLog := usage.New()
+	if _, err := apply(context.Background(), usageLog, timeoutResolver{newResolver()}, event); err != nil {
 		t.Fatal(err)
 	}
-	if !l.View().Images["sha256:alp"].Equal(t0) {
-		t.Fatalf("images = %v", l.View().Images)
+	if !usageLog.View().Images["sha256:alp"].Equal(t0) {
+		t.Fatalf("images = %v", usageLog.View().Images)
 	}
 
-	e.Image = "missing:1"
-	l = usage.New()
-	_, err := apply(context.Background(), l, timeoutResolver{newResolver()}, e)
+	event.Image = "missing:1"
+	usageLog = usage.New()
+	_, err := apply(context.Background(), usageLog, timeoutResolver{newResolver()}, event)
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, notFound{}) {
 		t.Fatalf("err = %v, want both failures", err)
 	}
-	if len(l.View().Images) != 0 {
-		t.Fatalf("images = %v", l.View().Images)
+	if len(usageLog.View().Images) != 0 {
+		t.Fatalf("images = %v", usageLog.View().Images)
 	}
 }
 
@@ -217,9 +217,9 @@ func (timeoutResolver) ContainerImage(context.Context, string) (string, error) {
 }
 
 type scriptedStream struct {
-	events []docker.Event
-	err    error
-	block  bool
+	events     []docker.Event
+	err        error
+	isBlocking bool
 }
 
 type scriptedReplay struct {
@@ -252,61 +252,61 @@ func newSource(streams ...scriptedStream) *fakeSource {
 	return &fakeSource{since: map[string][]time.Time{}, streams: streams, calls: make(chan struct{}, 100)}
 }
 
-func (s *fakeSource) Replay(_ context.Context, since, until time.Time) ([]docker.Event, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := len(s.windows)
-	s.windows = append(s.windows, window{since, until})
-	if n < len(s.replays) {
-		return s.replays[n].events, s.replays[n].err
+func (source *fakeSource) Replay(_ context.Context, since, until time.Time) ([]docker.Event, error) {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	n := len(source.windows)
+	source.windows = append(source.windows, window{since, until})
+	if n < len(source.replays) {
+		return source.replays[n].events, source.replays[n].err
 	}
-	return nil, s.replayErr
+	return nil, source.replayErr
 }
 
-func (s *fakeSource) replayed() []window {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]window(nil), s.windows...)
+func (source *fakeSource) replayed() []window {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return append([]window(nil), source.windows...)
 }
 
-func (s *fakeSource) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[docker.Event, error] {
+func (source *fakeSource) Events(ctx context.Context, since time.Time, types ...string) iter.Seq2[docker.Event, error] {
 	stream := strings.Join(types, ",")
-	s.mu.Lock()
-	n := len(s.since[stream])
-	s.since[stream] = append(s.since[stream], since)
-	var st scriptedStream
-	if n < len(s.streams) {
-		st = s.streams[n]
+	source.mu.Lock()
+	n := len(source.since[stream])
+	source.since[stream] = append(source.since[stream], since)
+	var script scriptedStream
+	if n < len(source.streams) {
+		script = source.streams[n]
 	} else {
-		st = scriptedStream{block: true}
+		script = scriptedStream{isBlocking: true}
 	}
-	s.mu.Unlock()
-	s.calls <- struct{}{}
+	source.mu.Unlock()
+	source.calls <- struct{}{}
 
 	return func(yield func(docker.Event, error) bool) {
-		for _, e := range st.events {
-			if !slices.Contains(types, e.Type) {
+		for _, event := range script.events {
+			if !slices.Contains(types, event.Type) {
 				continue
 			}
-			if ctx.Err() != nil || !yield(e, nil) {
+			if ctx.Err() != nil || !yield(event, nil) {
 				return
 			}
 		}
-		if st.block {
+		if script.isBlocking {
 			<-ctx.Done()
 			yield(docker.Event{}, ctx.Err())
 			return
 		}
-		if st.err != nil {
-			yield(docker.Event{}, st.err)
+		if script.err != nil {
+			yield(docker.Event{}, script.err)
 		}
 	}
 }
 
-func (s *fakeSource) sinces(stream string) []time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.since[stream])
+func (source *fakeSource) sinces(stream string) []time.Time {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return slices.Clone(source.since[stream])
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -324,15 +324,15 @@ func options(since time.Time, retry time.Duration, wake func()) Options {
 	}
 }
 
-func runAsync(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) <-chan struct{} {
-	return runAsyncLogging(ctx, src, l, r, o, discard())
+func runAsync(ctx context.Context, source Source, usageLog *usage.Log, resolver Resolver, options Options) <-chan struct{} {
+	return runAsyncLogging(ctx, source, usageLog, resolver, options, discard())
 }
 
-func runAsyncLogging(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options, logger *slog.Logger) <-chan struct{} {
-	tracker := New(o, Deps{
-		Source:   src,
-		Resolver: r,
-		Usage:    l,
+func runAsyncLogging(ctx context.Context, source Source, usageLog *usage.Log, resolver Resolver, options Options, logger *slog.Logger) <-chan struct{} {
+	tracker := New(options, Deps{
+		Source:   source,
+		Resolver: resolver,
+		Usage:    usageLog,
 		Logger:   logger,
 		Now:      func() time.Time { return replayEnd },
 	})
@@ -366,23 +366,23 @@ func waitDone(t *testing.T, done <-chan struct{}) {
 
 func TestRunReconnectsFromLastEvent(t *testing.T) {
 	s0, t1, t2 := t0.Add(-time.Hour), t0.Add(time.Minute), t0.Add(2*time.Minute)
-	src := newSource(
+	source := newSource(
 		scriptedStream{events: []docker.Event{{Type: "volume", Action: "create", ID: "a", Time: t1}}, err: errors.New("boom")},
-		scriptedStream{events: []docker.Event{{Type: "volume", Action: "create", ID: "b", Time: t2}}, block: true},
+		scriptedStream{events: []docker.Event{{Type: "volume", Action: "create", ID: "b", Time: t2}}, isBlocking: true},
 	)
-	l := usage.New()
+	usageLog := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), options(s0, 10*time.Millisecond, func() {}))
+	done := runAsync(ctx, source, usageLog, newResolver(), options(s0, 10*time.Millisecond, func() {}))
 
-	waitFor(t, func() bool { v := l.View(); return len(v.Volumes) == 2 })
-	v := l.View()
-	if !v.Volumes["a"].Equal(t1) || !v.Volumes["b"].Equal(t2) {
-		t.Fatalf("volumes = %v", v.Volumes)
+	waitFor(t, func() bool { view := usageLog.View(); return len(view.Volumes) == 2 })
+	view := usageLog.View()
+	if !view.Volumes["a"].Equal(t1) || !view.Volumes["b"].Equal(t2) {
+		t.Fatalf("volumes = %v", view.Volumes)
 	}
 	cancel()
 	waitDone(t, done)
-	got := src.sinces(volumeStream)
+	got := source.sinces(volumeStream)
 	if len(got) != 2 || !got[0].Equal(replayEnd) || !got[1].Equal(t1) {
 		t.Fatalf("since values = %v", got)
 	}
@@ -390,31 +390,31 @@ func TestRunReconnectsFromLastEvent(t *testing.T) {
 
 func TestRunReconnectsWhenStreamClosesWithoutError(t *testing.T) {
 	t1 := t0.Add(time.Minute)
-	src := newSource(
+	source := newSource(
 		scriptedStream{events: []docker.Event{{Type: "volume", Action: "create", ID: "a", Time: t1}}},
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, 5*time.Millisecond, func() {}))
-	waitFor(t, func() bool { return len(src.sinces(volumeStream)) == 2 })
+	done := runAsync(ctx, source, usage.New(), newResolver(), options(t0, 5*time.Millisecond, func() {}))
+	waitFor(t, func() bool { return len(source.sinces(volumeStream)) == 2 })
 	cancel()
 	waitDone(t, done)
-	if got := src.sinces(volumeStream); !got[1].Equal(t1) {
+	if got := source.sinces(volumeStream); !got[1].Equal(t1) {
 		t.Fatalf("since values = %v", got)
 	}
 }
 
 func TestRunKeepsStreamAfterApplyError(t *testing.T) {
-	src := newSource(scriptedStream{events: []docker.Event{
+	source := newSource(scriptedStream{events: []docker.Event{
 		{Type: "container", Action: "create", ID: "gone", Image: "missing:1", Time: t0},
 		{Type: "image", Action: "tag", ID: "sha256:img", Time: t0.Add(time.Second)},
-	}, block: true})
-	l := usage.New()
+	}, isBlocking: true})
+	usageLog := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() {}))
-	waitFor(t, func() bool { return len(l.View().Images) == 1 })
-	if n := len(src.sinces(containerStream)); n != 1 {
+	done := runAsync(ctx, source, usageLog, newResolver(), options(t0, time.Hour, func() {}))
+	waitFor(t, func() bool { return len(usageLog.View().Images) == 1 })
+	if n := len(source.sinces(containerStream)); n != 1 {
 		t.Fatalf("Events called %d times", n)
 	}
 	cancel()
@@ -422,20 +422,20 @@ func TestRunKeepsStreamAfterApplyError(t *testing.T) {
 }
 
 func TestRunCallsWake(t *testing.T) {
-	src := newSource(scriptedStream{events: []docker.Event{
+	source := newSource(scriptedStream{events: []docker.Event{
 		{Type: "container", Action: "die", ID: "c1", Time: t0},
 		{Type: "volume", Action: "create", ID: "v", Time: t0},
-	}, block: true})
+	}, isBlocking: true})
 	var mu sync.Mutex
 	wakes := 0
-	l := usage.New()
+	usageLog := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), options(t0, time.Hour, func() { mu.Lock(); wakes++; mu.Unlock() }))
+	done := runAsync(ctx, source, usageLog, newResolver(), options(t0, time.Hour, func() { mu.Lock(); wakes++; mu.Unlock() }))
 	waitFor(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return wakes > 0 && len(l.View().Volumes) == 1
+		return wakes > 0 && len(usageLog.View().Volumes) == 1
 	})
 	cancel()
 	waitDone(t, done)
@@ -447,29 +447,29 @@ func TestRunCallsWake(t *testing.T) {
 }
 
 func TestRunReturnsWhenCancelledDuringRetryWait(t *testing.T) {
-	src := newSource(scriptedStream{err: errors.New("boom")})
+	source := newSource(scriptedStream{err: errors.New("boom")})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
+	done := runAsync(ctx, source, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
 	for range liveStreams {
-		<-src.calls
+		<-source.calls
 	}
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	waitDone(t, done)
 	for _, stream := range []string{volumeStream, containerStream} {
-		if n := len(src.sinces(stream)); n != 1 {
+		if n := len(source.sinces(stream)); n != 1 {
 			t.Fatalf("Events called %d times for %s", n, stream)
 		}
 	}
 }
 
 func TestRunReturnsWhenCancelledWhileStreaming(t *testing.T) {
-	src := newSource(scriptedStream{block: true})
+	source := newSource(scriptedStream{isBlocking: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
-	<-src.calls
+	done := runAsync(ctx, source, usage.New(), newResolver(), options(t0, time.Hour, func() {}))
+	<-source.calls
 	cancel()
 	waitDone(t, done)
 }
@@ -480,164 +480,164 @@ type blockingResolver struct {
 	release    chan struct{}
 }
 
-func (r blockingResolver) ContainerImage(ctx context.Context, id string) (string, error) {
-	r.inspecting <- struct{}{}
+func (resolver blockingResolver) ContainerImage(ctx context.Context, id string) (string, error) {
+	resolver.inspecting <- struct{}{}
 	select {
-	case <-r.release:
+	case <-resolver.release:
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	return r.fakeResolver.ContainerImage(ctx, id)
+	return resolver.fakeResolver.ContainerImage(ctx, id)
 }
 
 func TestVolumeEventsDoNotWaitForAContainerInspect(t *testing.T) {
 	mounted := t0.Add(time.Second)
-	src := newSource(scriptedStream{events: []docker.Event{
+	source := newSource(scriptedStream{events: []docker.Event{
 		{Type: "container", Action: "start", ID: "c1", Time: t0},
 		{Type: "volume", Action: "mount", ID: "work", Time: mounted},
-	}, block: true})
-	r := blockingResolver{newResolver(), make(chan struct{}, 1), make(chan struct{})}
-	l := usage.New()
+	}, isBlocking: true})
+	resolver := blockingResolver{newResolver(), make(chan struct{}, 1), make(chan struct{})}
+	usageLog := usage.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, r, options(t0, time.Hour, func() {}))
+	done := runAsync(ctx, source, usageLog, resolver, options(t0, time.Hour, func() {}))
 
-	<-r.inspecting
-	waitFor(t, func() bool { return l.View().Volumes["work"].Equal(mounted) })
-	if images := l.View().Images; len(images) != 0 {
+	<-resolver.inspecting
+	waitFor(t, func() bool { return usageLog.View().Volumes["work"].Equal(mounted) })
+	if images := usageLog.View().Images; len(images) != 0 {
 		t.Errorf("images = %v while the inspect is still blocked, want none", images)
 	}
-	close(r.release)
-	waitFor(t, func() bool { return l.View().Images["sha256:img"].Equal(t0) })
+	close(resolver.release)
+	waitFor(t, func() bool { return usageLog.View().Images["sha256:img"].Equal(t0) })
 	cancel()
 	waitDone(t, done)
 }
 
 type readiness struct {
-	mu    sync.Mutex
-	calls int
-	views []usage.View
-	l     *usage.Log
+	mu       sync.Mutex
+	calls    int
+	views    []usage.View
+	usageLog *usage.Log
 }
 
-func (r *readiness) ready() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls++
-	r.views = append(r.views, r.l.View())
+func (readiness *readiness) ready() {
+	readiness.mu.Lock()
+	defer readiness.mu.Unlock()
+	readiness.calls++
+	readiness.views = append(readiness.views, readiness.usageLog.View())
 }
 
-func (r *readiness) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.calls
+func (readiness *readiness) count() int {
+	readiness.mu.Lock()
+	defer readiness.mu.Unlock()
+	return readiness.calls
 }
 
 func TestCatchUpAppliesReplayBeforeReady(t *testing.T) {
 	podStart := t0.Add(-time.Hour)
-	src := newSource()
-	src.replays = []scriptedReplay{{events: []docker.Event{
+	source := newSource()
+	source.replays = []scriptedReplay{{events: []docker.Event{
 		{Type: "network", Action: "create", ID: "n1", Time: podStart.Add(time.Minute)},
 		{Type: "volume", Action: "mount", ID: "work", Time: podStart.Add(2 * time.Minute)},
 		{Type: "container", Action: "create", ID: "c1", Time: podStart.Add(3 * time.Minute)},
 	}}}
-	l := usage.New()
-	rd := &readiness{l: l}
-	o := options(podStart, time.Hour, func() {})
-	o.Ready = rd.ready
+	usageLog := usage.New()
+	signal := &readiness{usageLog: usageLog}
+	options := options(podStart, time.Hour, func() {})
+	options.Ready = signal.ready
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), o)
+	done := runAsync(ctx, source, usageLog, newResolver(), options)
 
 	for range liveStreams {
-		<-src.calls
+		<-source.calls
 	}
 	cancel()
 	waitDone(t, done)
-	if rd.count() != 1 {
-		t.Fatalf("Ready called %d times, want 1", rd.count())
+	if signal.count() != 1 {
+		t.Fatalf("Ready called %d times, want 1", signal.count())
 	}
-	v := rd.views[0]
-	if !v.Volumes["work"].Equal(podStart.Add(2*time.Minute)) || !v.Images["sha256:img"].Equal(podStart.Add(3*time.Minute)) {
-		t.Errorf("log at Ready = %+v, want volume work and image sha256:img from the replay", v)
+	view := signal.views[0]
+	if !view.Volumes["work"].Equal(podStart.Add(2*time.Minute)) || !view.Images["sha256:img"].Equal(podStart.Add(3*time.Minute)) {
+		t.Errorf("log at Ready = %+v, want volume work and image sha256:img from the replay", view)
 	}
-	if got := src.replayed(); len(got) != 1 || !got[0].since.Equal(podStart) || !got[0].until.Equal(replayEnd) {
+	if got := source.replayed(); len(got) != 1 || !got[0].since.Equal(podStart) || !got[0].until.Equal(replayEnd) {
 		t.Errorf("replays = %v, want one from the pod start %s to %s", got, podStart, replayEnd)
 	}
 	for _, stream := range []string{volumeStream, containerStream} {
-		if got := src.sinces(stream); len(got) != 1 || !got[0].Equal(replayEnd) {
+		if got := source.sinces(stream); len(got) != 1 || !got[0].Equal(replayEnd) {
 			t.Errorf("live %s stream since = %v, want the end of the replay %s", stream, got, replayEnd)
 		}
 	}
 }
 
 func TestCatchUpRetriesUntilReplaySucceeds(t *testing.T) {
-	src := newSource()
-	src.replays = []scriptedReplay{
+	source := newSource()
+	source.replays = []scriptedReplay{
 		{err: errors.New("boom")},
 		{err: context.DeadlineExceeded},
 		{events: []docker.Event{{Type: "volume", Action: "create", ID: "v", Time: t0}}},
 	}
-	l := usage.New()
-	rd := &readiness{l: l}
-	o := options(t0.Add(-time.Hour), time.Millisecond, func() {})
-	o.Ready = rd.ready
+	usageLog := usage.New()
+	signal := &readiness{usageLog: usageLog}
+	options := options(t0.Add(-time.Hour), time.Millisecond, func() {})
+	options.Ready = signal.ready
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, l, newResolver(), o)
+	done := runAsync(ctx, source, usageLog, newResolver(), options)
 
-	<-src.calls
-	if n := len(src.replayed()); n != 3 {
+	<-source.calls
+	if n := len(source.replayed()); n != 3 {
 		t.Errorf("replays before the live stream = %d, want 3", n)
 	}
 	cancel()
 	waitDone(t, done)
-	if rd.count() != 1 || !rd.views[0].Volumes["v"].Equal(t0) {
-		t.Errorf("Ready called %d times with views %+v, want once with volume v", rd.count(), rd.views)
+	if signal.count() != 1 || !signal.views[0].Volumes["v"].Equal(t0) {
+		t.Errorf("Ready called %d times with views %+v, want once with volume v", signal.count(), signal.views)
 	}
 }
 
 func TestFailingCatchUpDoesNotSignalReady(t *testing.T) {
-	src := newSource()
-	src.replayErr = errors.New("boom")
-	rd := &readiness{l: usage.New()}
-	o := options(t0, time.Millisecond, func() {})
-	o.Ready = rd.ready
+	source := newSource()
+	source.replayErr = errors.New("boom")
+	signal := &readiness{usageLog: usage.New()}
+	options := options(t0, time.Millisecond, func() {})
+	options.Ready = signal.ready
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), o)
+	done := runAsync(ctx, source, usage.New(), newResolver(), options)
 
-	waitFor(t, func() bool { return len(src.replayed()) >= 5 })
+	waitFor(t, func() bool { return len(source.replayed()) >= 5 })
 	cancel()
 	waitDone(t, done)
-	if n := len(src.replayed()); n < 5 {
+	if n := len(source.replayed()); n < 5 {
 		t.Errorf("replays = %d, want at least 5", n)
 	}
-	if rd.count() != 0 {
-		t.Errorf("Ready called %d times, want 0", rd.count())
+	if signal.count() != 0 {
+		t.Errorf("Ready called %d times, want 0", signal.count())
 	}
-	if n := len(src.sinces(volumeStream)) + len(src.sinces(containerStream)); n != 0 {
+	if n := len(source.sinces(volumeStream)) + len(source.sinces(containerStream)); n != 0 {
 		t.Errorf("live streams opened %d times, want 0", n)
 	}
 }
 
 func TestReadyIsSignalledOnceAcrossReconnects(t *testing.T) {
-	src := newSource(scriptedStream{err: errors.New("boom")}, scriptedStream{err: errors.New("boom")}, scriptedStream{block: true})
-	rd := &readiness{l: usage.New()}
-	o := options(t0, time.Millisecond, func() {})
-	o.Ready = rd.ready
+	source := newSource(scriptedStream{err: errors.New("boom")}, scriptedStream{err: errors.New("boom")}, scriptedStream{isBlocking: true})
+	signal := &readiness{usageLog: usage.New()}
+	options := options(t0, time.Millisecond, func() {})
+	options.Ready = signal.ready
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := runAsync(ctx, src, usage.New(), newResolver(), o)
+	done := runAsync(ctx, source, usage.New(), newResolver(), options)
 
-	waitFor(t, func() bool { return len(src.sinces(volumeStream)) == 3 })
+	waitFor(t, func() bool { return len(source.sinces(volumeStream)) == 3 })
 	cancel()
 	waitDone(t, done)
-	if n := len(src.replayed()); n != 1 {
+	if n := len(source.replayed()); n != 1 {
 		t.Errorf("replays = %d, want 1: a reconnect does not replay again", n)
 	}
-	if rd.count() != 1 {
-		t.Errorf("Ready called %d times, want 1", rd.count())
+	if signal.count() != 1 {
+		t.Errorf("Ready called %d times, want 1", signal.count())
 	}
 }
 
@@ -652,9 +652,9 @@ func TestCatchUpWarnsWhenTheWindowIsLost(t *testing.T) {
 		return events
 	}
 	for _, tc := range []struct {
-		name   string
-		events []docker.Event
-		warn   bool
+		name       string
+		events     []docker.Event
+		shouldWarn bool
 	}{
 		{"full replay with a gap", full(covered.Add(time.Second)), true},
 		{"full replay without a gap", full(covered), false},
@@ -662,22 +662,22 @@ func TestCatchUpWarnsWhenTheWindowIsLost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			src := newSource()
-			src.replays = []scriptedReplay{{events: tc.events}}
-			o := options(t0.Add(-time.Hour), time.Hour, func() {})
-			o.Covered = covered
+			source := newSource()
+			source.replays = []scriptedReplay{{events: tc.events}}
+			options := options(t0.Add(-time.Hour), time.Hour, func() {})
+			options.Covered = covered
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			done := runAsyncLogging(ctx, src, usage.New(), newResolver(), o, slog.New(slog.NewTextHandler(&buf, nil)))
-			<-src.calls
+			done := runAsyncLogging(ctx, source, usage.New(), newResolver(), options, slog.New(slog.NewTextHandler(&buf, nil)))
+			<-source.calls
 			cancel()
 			waitDone(t, done)
 
 			got := strings.Count(buf.String(), "were not replayed")
-			if want := map[bool]int{true: 1, false: 0}[tc.warn]; got != want {
+			if want := map[bool]int{true: 1, false: 0}[tc.shouldWarn]; got != want {
 				t.Fatalf("warnings = %d, want %d; log:\n%s", got, want, buf.String())
 			}
-			if tc.warn {
+			if tc.shouldWarn {
 				for _, field := range []string{
 					"covered=" + covered.Format(time.RFC3339Nano),
 					"oldest_replayed=" + covered.Add(time.Second).Format(time.RFC3339Nano),

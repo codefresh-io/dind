@@ -18,60 +18,60 @@ var (
 )
 
 func TestTouchKeepsNewest(t *testing.T) {
-	l := New()
-	l.TouchImage("a", t2)
-	l.TouchImage("a", t1)
-	l.TouchVolume("v", t2)
-	l.TouchVolume("v", t1)
-	v := l.View()
-	if !v.Images["a"].Equal(t2) {
-		t.Errorf("image a = %v, want %v", v.Images["a"], t2)
+	log := New()
+	log.TouchImage("a", t2)
+	log.TouchImage("a", t1)
+	log.TouchVolume("v", t2)
+	log.TouchVolume("v", t1)
+	view := log.View()
+	if !view.Images["a"].Equal(t2) {
+		t.Errorf("image a = %v, want %v", view.Images["a"], t2)
 	}
-	if !v.Volumes["v"].Equal(t2) {
-		t.Errorf("volume v = %v, want %v", v.Volumes["v"], t2)
+	if !view.Volumes["v"].Equal(t2) {
+		t.Errorf("volume v = %v, want %v", view.Volumes["v"], t2)
 	}
 }
 
 func TestDrop(t *testing.T) {
-	l := New()
-	l.TouchImage("a", t1)
-	l.TouchVolume("v", t1)
-	l.DropImage("a")
-	l.DropVolume("v")
-	v := l.View()
-	if _, ok := v.Images["a"]; ok {
+	log := New()
+	log.TouchImage("a", t1)
+	log.TouchVolume("v", t1)
+	log.DropImage("a")
+	log.DropVolume("v")
+	view := log.View()
+	if _, ok := view.Images["a"]; ok {
 		t.Error("image a still present")
 	}
-	if _, ok := v.Volumes["v"]; ok {
+	if _, ok := view.Volumes["v"]; ok {
 		t.Error("volume v still present")
 	}
 }
 
 func TestReconcile(t *testing.T) {
-	l := New()
-	l.TouchImage("a", t1)
-	l.TouchImage("gone", t1)
-	l.TouchVolume("oldv", t1)
-	if err := l.Save(filepath.Join(t.TempDir(), "s.json"), t1); err != nil {
+	log := New()
+	log.TouchImage("a", t1)
+	log.TouchImage("gone", t1)
+	log.TouchVolume("oldv", t1)
+	if err := log.Save(filepath.Join(t.TempDir(), "s.json"), t1); err != nil {
 		t.Fatal(err)
 	}
-	if l.Dirty() {
+	if log.IsDirty() {
 		t.Fatal("dirty after Save")
 	}
-	l.Reconcile(inventory.Snapshot{
+	log.Reconcile(inventory.Snapshot{
 		Images:  []inventory.Image{{ID: "a"}, {ID: "b"}},
 		Volumes: []inventory.Volume{{Name: "v"}},
 	}, t2)
-	v := l.View()
+	view := log.View()
 	wantImages := map[string]time.Time{"a": t1, "b": t2}
 	wantVolumes := map[string]time.Time{"v": t2}
-	if !reflect.DeepEqual(v.Images, wantImages) {
-		t.Errorf("Images = %v, want %v", v.Images, wantImages)
+	if !reflect.DeepEqual(view.Images, wantImages) {
+		t.Errorf("Images = %v, want %v", view.Images, wantImages)
 	}
-	if !reflect.DeepEqual(v.Volumes, wantVolumes) {
-		t.Errorf("Volumes = %v, want %v", v.Volumes, wantVolumes)
+	if !reflect.DeepEqual(view.Volumes, wantVolumes) {
+		t.Errorf("Volumes = %v, want %v", view.Volumes, wantVolumes)
 	}
-	if !l.Dirty() {
+	if !log.IsDirty() {
 		t.Error("not dirty after Reconcile changed entries")
 	}
 }
@@ -79,17 +79,17 @@ func TestReconcile(t *testing.T) {
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cleaner")
 	path := filepath.Join(dir, "state.json")
-	p := t1.Add(-time.Hour)
-	l := New()
-	l.TouchImage("a", t1)
-	l.TouchVolume("v", t2)
-	if !l.Dirty() {
+	podStart := t1.Add(-time.Hour)
+	log := New()
+	log.TouchImage("a", t1)
+	log.TouchVolume("v", t2)
+	if !log.IsDirty() {
 		t.Fatal("not dirty after touch")
 	}
-	if err := l.Save(path, p); err != nil {
+	if err := log.Save(path, podStart); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if l.Dirty() {
+	if log.IsDirty() {
 		t.Error("dirty after successful Save")
 	}
 	entries, err := os.ReadDir(dir)
@@ -104,11 +104,11 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !reflect.DeepEqual(got.View(), l.View()) {
-		t.Errorf("View = %v, want %v", got.View(), l.View())
+	if !reflect.DeepEqual(got.View(), log.View()) {
+		t.Errorf("View = %v, want %v", got.View(), log.View())
 	}
-	if !meta.Found || !meta.PodStart.Equal(p) {
-		t.Errorf("Meta = %+v, want Found and PodStart %v", meta, p)
+	if !meta.IsFound || !meta.PodStart.Equal(podStart) {
+		t.Errorf("Meta = %+v, want Found and PodStart %v", meta, podStart)
 	}
 	if meta.Age < 0 {
 		t.Errorf("Age = %v, want >= 0", meta.Age)
@@ -116,10 +116,10 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || !meta.Written.Equal(info.ModTime()) {
 		t.Errorf("Written = %v, want the file's modification time (stat: %v, %v)", meta.Written, info, err)
 	}
-	if !meta.SamePod(p) || meta.SamePod(p.Add(time.Second)) || (Meta{PodStart: p}).SamePod(p) {
-		t.Errorf("SamePod is not true only for a found file with pod start %v", p)
+	if !meta.IsSamePod(podStart) || meta.IsSamePod(podStart.Add(time.Second)) || (Meta{PodStart: podStart}).IsSamePod(podStart) {
+		t.Errorf("IsSamePod is not true only for a found file with pod start %v", podStart)
 	}
-	if got.Dirty() {
+	if got.IsDirty() {
 		t.Error("loaded log is dirty")
 	}
 }
@@ -130,9 +130,9 @@ func TestSaveReplacesALeftoverTempFile(t *testing.T) {
 	if err := os.WriteFile(path+".tmp", []byte(`{"version":1,"images":{"half`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l := New()
-	l.TouchImage("sha256:a", t1)
-	if err := l.Save(path, t1); err != nil {
+	log := New()
+	log.TouchImage("sha256:a", t1)
+	if err := log.Save(path, t1); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
@@ -147,25 +147,25 @@ func TestSaveReplacesALeftoverTempFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !reflect.DeepEqual(got.View(), l.View()) {
-		t.Errorf("View = %v, want %v", got.View(), l.View())
+	if !reflect.DeepEqual(got.View(), log.View()) {
+		t.Errorf("View = %v, want %v", got.View(), log.View())
 	}
 }
 
 func TestLoadMissing(t *testing.T) {
-	l, meta, err := Load(filepath.Join(t.TempDir(), "absent.json"), t1)
+	log, meta, err := Load(filepath.Join(t.TempDir(), "absent.json"), t1)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if l == nil {
+	if log == nil {
 		t.Fatal("nil Log")
 	}
-	if meta.Found {
+	if meta.IsFound {
 		t.Errorf("Meta = %+v, want Found false", meta)
 	}
-	v := l.View()
-	if len(v.Images) != 0 || len(v.Volumes) != 0 {
-		t.Errorf("View = %v, want empty", v)
+	view := log.View()
+	if len(view.Images) != 0 || len(view.Volumes) != 0 {
+		t.Errorf("View = %v, want empty", view)
 	}
 }
 
@@ -176,14 +176,14 @@ func TestLoadUnusable(t *testing.T) {
 			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			l, meta, err := Load(path, t1)
+			log, meta, err := Load(path, t1)
 			if err == nil {
 				t.Error("err = nil, want error")
 			}
-			if l != nil {
-				t.Errorf("Log = %+v, want nil with the error", l.View())
+			if log != nil {
+				t.Errorf("Log = %+v, want nil with the error", log.View())
 			}
-			if meta.Found {
+			if meta.IsFound {
 				t.Errorf("Meta = %+v, want Found false", meta)
 			}
 		})
@@ -195,32 +195,32 @@ func TestSaveFailureKeepsDirty(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l := New()
-	l.TouchImage("a", t1)
-	if err := l.Save(filepath.Join(file, "state.json"), t1); err == nil {
+	log := New()
+	log.TouchImage("a", t1)
+	if err := log.Save(filepath.Join(file, "state.json"), t1); err == nil {
 		t.Error("Save err = nil, want error")
 	}
-	if !l.Dirty() {
+	if !log.IsDirty() {
 		t.Error("Dirty() = false after failed Save")
 	}
 }
 
 func TestConcurrentUse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	l := New()
+	log := New()
 	const workers, perWorker = 8, 50
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for worker := 0; worker < workers; worker++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := 0; i < perWorker; i++ {
 				id := fmt.Sprintf("img-%d", i)
-				l.TouchImage(id, t1.Add(time.Duration(w)*time.Minute))
-				l.TouchVolume(id, t1.Add(time.Duration(w)*time.Minute))
-				_ = l.View()
-				_ = l.Dirty()
-				if err := l.Save(path, t1); err != nil {
+				log.TouchImage(id, t1.Add(time.Duration(worker)*time.Minute))
+				log.TouchVolume(id, t1.Add(time.Duration(worker)*time.Minute))
+				_ = log.View()
+				_ = log.IsDirty()
+				if err := log.Save(path, t1); err != nil {
 					t.Errorf("Save: %v", err)
 					return
 				}
@@ -229,17 +229,17 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 	want := t1.Add((workers - 1) * time.Minute)
-	v := l.View()
-	if len(v.Images) != perWorker || len(v.Volumes) != perWorker {
-		t.Fatalf("got %d images, %d volumes, want %d each", len(v.Images), len(v.Volumes), perWorker)
+	view := log.View()
+	if len(view.Images) != perWorker || len(view.Volumes) != perWorker {
+		t.Fatalf("got %d images, %d volumes, want %d each", len(view.Images), len(view.Volumes), perWorker)
 	}
 	for i := 0; i < perWorker; i++ {
 		id := fmt.Sprintf("img-%d", i)
-		if !v.Images[id].Equal(want) {
-			t.Errorf("image %s = %v, want %v", id, v.Images[id], want)
+		if !view.Images[id].Equal(want) {
+			t.Errorf("image %s = %v, want %v", id, view.Images[id], want)
 		}
-		if !v.Volumes[id].Equal(want) {
-			t.Errorf("volume %s = %v, want %v", id, v.Volumes[id], want)
+		if !view.Volumes[id].Equal(want) {
+			t.Errorf("volume %s = %v, want %v", id, view.Volumes[id], want)
 		}
 	}
 }
@@ -249,14 +249,14 @@ func TestConcurrentUse(t *testing.T) {
 func TestConcurrentSaveKeepsLatest(t *testing.T) {
 	const workers, iterations = 8, 15
 	path := filepath.Join(t.TempDir(), "state.json")
-	l := New()
+	log := New()
 	var wg sync.WaitGroup
-	for w := range workers {
+	for worker := range workers {
 		wg.Go(func() {
 			for i := range iterations {
-				id := fmt.Sprintf("img-%d-%d", w, i)
-				l.TouchImage(id, t1.Add(time.Duration(i)*time.Second))
-				if err := l.Save(path, t1); err != nil {
+				id := fmt.Sprintf("img-%d-%d", worker, i)
+				log.TouchImage(id, t1.Add(time.Duration(i)*time.Second))
+				if err := log.Save(path, t1); err != nil {
 					t.Errorf("Save: %v", err)
 					return
 				}
@@ -273,14 +273,14 @@ func TestConcurrentSaveKeepsLatest(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if l.Dirty() {
+	if log.IsDirty() {
 		t.Error("dirty after every worker's last Save")
 	}
 	got, _, err := Load(path, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.View(), l.View()) {
-		t.Errorf("file view has %d images, memory has %d", len(got.View().Images), len(l.View().Images))
+	if !reflect.DeepEqual(got.View(), log.View()) {
+		t.Errorf("file view has %d images, memory has %d", len(got.View().Images), len(log.View().Images))
 	}
 }

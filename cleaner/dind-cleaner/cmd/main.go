@@ -71,18 +71,18 @@ func dispatch(args []string, getenv func(string) string, stdout io.Writer) int {
 }
 
 func newFlags(name string, stdout io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stdout)
-	fs.Usage = func() { fmt.Fprint(stdout, usageText) }
-	return fs
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(stdout)
+	flags.Usage = func() { fmt.Fprint(stdout, usageText) }
+	return flags
 }
 
-func dataRootFlag(fs *flag.FlagSet, getenv func(string) string) *string {
-	def := getenv("DOCKERD_DATA_ROOT")
-	if def == "" {
-		def = "/var/lib/docker"
+func dataRootFlag(flags *flag.FlagSet, getenv func(string) string) *string {
+	fallback := getenv("DOCKERD_DATA_ROOT")
+	if fallback == "" {
+		fallback = "/var/lib/docker"
 	}
-	return fs.String("data-root", def, "Docker data root")
+	return flags.String("data-root", fallback, "Docker data root")
 }
 
 func logNotes(logger *slog.Logger, notes []string) {
@@ -92,49 +92,49 @@ func logNotes(logger *slog.Logger, notes []string) {
 }
 
 func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) int {
-	fs := newFlags("daemon-config", stdout)
-	input := fs.String("input", "/etc/docker/daemon.json", "daemon.json to read")
-	output := fs.String("output", "", "effective daemon.json to write")
-	dataRoot := dataRootFlag(fs, getenv)
-	if err := fs.Parse(args); err != nil {
+	flags := newFlags("daemon-config", stdout)
+	input := flags.String("input", "/etc/docker/daemon.json", "daemon.json to read")
+	output := flags.String("output", "", "effective daemon.json to write")
+	dataRoot := dataRootFlag(flags, getenv)
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *output == "" || fs.NArg() > 0 {
-		fs.Usage()
+	if *output == "" || flags.NArg() > 0 {
+		flags.Usage()
 		return 2
 	}
 
 	cfg, notes := config.Load(getenv)
 	logNotes(logger, notes)
-	if !cfg.Enabled {
+	if !cfg.IsEnabled {
 		logger.Info("cleaner is disabled; no effective daemon.json written")
 		return 0
 	}
-	s, err := disk.Read(*dataRoot)
+	stat, err := disk.Read(*dataRoot)
 	if err != nil {
 		logger.Error("cannot read the data root", "error", err)
 		return 1
 	}
-	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
+	thresholds, notes := cfg.Resolve(stat.TotalBytes, stat.TotalInodes)
 	logNotes(logger, notes)
-	in, err := os.ReadFile(*input)
+	daemonJSON, err := os.ReadFile(*input)
 	if err != nil {
 		logger.Error("cannot read daemon.json", "error", err)
 		return 1
 	}
-	reserve, isMeasured := s.RootReserve()
+	reserve, isMeasured := stat.RootReserve()
 	if !isMeasured {
 		logger.Warn("the data root has no available space, so its root reserve cannot be measured; the BuildKit GC backstop assumes at least 5% of the size",
 			"reserve_bytes", reserve)
 	}
-	out, gc, err := daemonconfig.Generate(in, th, s.TotalBytes, reserve)
+	out, gc, err := daemonconfig.Generate(daemonJSON, thresholds, stat.TotalBytes, reserve)
 	if err != nil {
 		logger.Error("cannot generate daemon.json", "input", *input, "error", err)
 		return 1
 	}
 	// Only the added section is logged: the rest of daemon.json may hold
 	// credentials.
-	if cfg.DryRun {
+	if cfg.IsDryRun {
 		if gc == nil {
 			logger.Info("dry run: the customer's GC rules stay in effect; no effective daemon.json written")
 		} else {
@@ -155,15 +155,15 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 }
 
 func runCommand(args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) int {
-	fs := newFlags("run", stdout)
-	dataRoot := dataRootFlag(fs, getenv)
-	statDir := fs.String("stat-dir", getenv("DIND_VOLUME_STAT_DIR"), "stat directory (default <data-root>/dind-volume)")
-	podStartArg := fs.String("pod-start", "", "pod start time in unix seconds (required)")
-	if err := fs.Parse(args); err != nil {
+	flags := newFlags("run", stdout)
+	dataRoot := dataRootFlag(flags, getenv)
+	statDir := flags.String("stat-dir", getenv("DIND_VOLUME_STAT_DIR"), "stat directory (default <data-root>/dind-volume)")
+	podStartArg := flags.String("pod-start", "", "pod start time in unix seconds (required)")
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 0 {
-		fs.Usage()
+	if flags.NArg() > 0 {
+		flags.Usage()
 		return 2
 	}
 	if *statDir == "" {
@@ -172,7 +172,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 
 	cfg, notes := config.Load(getenv)
 	logNotes(logger, notes)
-	if !cfg.Enabled {
+	if !cfg.IsEnabled {
 		logger.Info("cleaner is disabled")
 		return 0
 	}
@@ -183,12 +183,12 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	}
 
 	readDisk := func() (disk.Stat, error) { return disk.Read(*dataRoot) }
-	s, err := readDisk()
+	stat, err := readDisk()
 	if err != nil {
 		logger.Error("cannot read the data root", "error", err)
 		return 1
 	}
-	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
+	thresholds, notes := cfg.Resolve(stat.TotalBytes, stat.TotalInodes)
 	logNotes(logger, notes)
 	statePath := filepath.Join(*statDir, "cleaner", "state.json")
 	usageLog, meta := loadUsage(statePath, logger)
@@ -198,9 +198,9 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		return 1
 	}
 
-	m := manager.New(manager.Options{
+	cleaner := manager.New(manager.Options{
 		Config:     cfg,
-		Thresholds: th,
+		Thresholds: thresholds,
 		PodStart:   podStart,
 		StatDir:    *statDir,
 		StatePath:  statePath,
@@ -217,7 +217,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	defer stop()
 
 	covered := podStart
-	if meta.SamePod(podStart) {
+	if meta.IsSamePod(podStart) {
 		covered = meta.Written
 	}
 	track := func(ready func()) {
@@ -226,7 +226,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 			Covered:       covered,
 			RetryInterval: cfg.EventsRetryInterval,
 			Ready:         ready,
-			Wake:          m.Wake,
+			Wake:          cleaner.Wake,
 		}, tracker.Deps{
 			Source:   client,
 			Resolver: client,
@@ -237,7 +237,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 	}
 	ticker := time.NewTicker(cfg.CheckInterval)
 	defer ticker.Stop()
-	if err := serve(ctx, m, track, meta, ticker.C, cfg.ShutdownTimeout); err != nil {
+	if err := serve(ctx, cleaner, track, meta, ticker.C, cfg.ShutdownTimeout); err != nil {
 		logger.Error("startup failed", "error", err)
 		return 1
 	}
@@ -267,16 +267,16 @@ type lifecycle interface {
 // which abandons a removal in flight; the shutdown routine then runs under
 // its own deadline, so that removal cannot use the deadline up. The returned
 // error is a startup failure, after which nothing else runs.
-func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usage.Meta, ticks <-chan time.Time, shutdownTimeout time.Duration) error {
+func serve(ctx context.Context, cleaner lifecycle, track func(ready func()), meta usage.Meta, ticks <-chan time.Time, shutdownTimeout time.Duration) error {
 	ready := make(chan struct{})
 	go track(func() { close(ready) })
 	select {
 	case <-ready:
-		if err := m.Startup(ctx, meta); err != nil && ctx.Err() == nil {
+		if err := cleaner.Startup(ctx, meta); err != nil && ctx.Err() == nil {
 			return err
 		}
 		for ctx.Err() == nil {
-			m.Tick(ctx)
+			cleaner.Tick(ctx)
 			select {
 			case <-ctx.Done():
 			case <-ticks:
@@ -287,7 +287,7 @@ func serve(ctx context.Context, m lifecycle, track func(ready func()), meta usag
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	m.Shutdown(shutdownCtx)
+	cleaner.Shutdown(shutdownCtx)
 	return nil
 }
 
@@ -295,9 +295,9 @@ func parsePodStart(value string) (time.Time, error) {
 	if value == "" {
 		return time.Time{}, errors.New("--pod-start is required: the pod start time in unix seconds")
 	}
-	secs, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || secs <= 0 {
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || seconds <= 0 {
 		return time.Time{}, fmt.Errorf("--pod-start %q is not a positive whole number of unix seconds", value)
 	}
-	return time.Unix(secs, 0), nil
+	return time.Unix(seconds, 0), nil
 }

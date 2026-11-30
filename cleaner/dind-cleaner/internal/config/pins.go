@@ -4,8 +4,8 @@ import "strings"
 
 type Patterns []string
 
-func (p Patterns) Match(names ...string) bool {
-	for _, pattern := range p {
+func (patterns Patterns) Match(names ...string) bool {
+	for _, pattern := range patterns {
 		for _, name := range names {
 			if globMatch(pattern, name) {
 				return true

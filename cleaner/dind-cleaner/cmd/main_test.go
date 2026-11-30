@@ -69,12 +69,12 @@ func TestDaemonConfigCommand(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decoding %s: %v\n%s", out, err, data)
 	}
-	s, err := disk.Read(dataRoot)
+	stat, err := disk.Read(dataRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := config.Load(noEnv)
-	th, _ := cfg.Resolve(s.TotalBytes, s.TotalInodes)
+	thresholds, _ := cfg.Resolve(stat.TotalBytes, stat.TotalInodes)
 	if len(got.Builder.GC.Policy) == 0 {
 		t.Fatalf("builder.gc.policy is empty:\n%s", data)
 	}
@@ -82,10 +82,10 @@ func TestDaemonConfigCommand(t *testing.T) {
 	if !rule.All {
 		t.Error("builder.gc.policy[0].all = false, want true")
 	}
-	if want := strconv.FormatInt(s.TotalBytes, 10); rule.MaxUsedSpace != want {
+	if want := strconv.FormatInt(stat.TotalBytes, 10); rule.MaxUsedSpace != want {
 		t.Errorf("maxUsedSpace = %q, want %q", rule.MaxUsedSpace, want)
 	}
-	if want := strconv.FormatInt(th.Space.Emergency/2+s.ReservedBytes, 10); rule.MinFreeSpace != want {
+	if want := strconv.FormatInt(thresholds.Space.Emergency/2+stat.ReservedBytes, 10); rule.MinFreeSpace != want {
 		t.Errorf("minFreeSpace = %q, want %q", rule.MinFreeSpace, want)
 	}
 
@@ -247,7 +247,7 @@ func TestLoadUsageStartsEmptyOnAnUnusableStateFile(t *testing.T) {
 	if usageLog == nil {
 		t.Fatal("no usage log returned for an unusable state file")
 	}
-	if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 || meta.Found {
+	if view := usageLog.View(); len(view.Images) != 0 || len(view.Volumes) != 0 || meta.IsFound {
 		t.Errorf("usage log = %+v, meta = %+v; want an empty log and no state found", view, meta)
 	}
 	if !strings.Contains(logged.String(), "starting empty") {

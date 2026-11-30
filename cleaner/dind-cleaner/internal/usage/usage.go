@@ -31,16 +31,16 @@ type View struct {
 }
 
 type Meta struct {
-	Found    bool
+	IsFound  bool
 	PodStart time.Time
 	Written  time.Time
 	Age      time.Duration
 }
 
-// SamePod reports whether the cleaner was restarted inside the pod that wrote
+// IsSamePod reports whether the cleaner was restarted inside the pod that wrote
 // the state file.
-func (m Meta) SamePod(podStart time.Time) bool {
-	return m.Found && m.PodStart.Equal(podStart)
+func (meta Meta) IsSamePod(podStart time.Time) bool {
+	return meta.IsFound && meta.PodStart.Equal(podStart)
 }
 
 type stateFile struct {
@@ -64,44 +64,44 @@ func Load(path string, now time.Time) (*Log, Meta, error) {
 		}
 		return nil, Meta{}, fmt.Errorf("read usage log %s: %w", path, err)
 	}
-	var sf stateFile
-	if err := json.Unmarshal(data, &sf); err != nil {
+	var saved stateFile
+	if err := json.Unmarshal(data, &saved); err != nil {
 		return nil, Meta{}, fmt.Errorf("parse usage log %s: %w", path, err)
 	}
-	if sf.Version != stateVersion {
-		return nil, Meta{}, fmt.Errorf("usage log %s: unsupported version %d", path, sf.Version)
+	if saved.Version != stateVersion {
+		return nil, Meta{}, fmt.Errorf("usage log %s: unsupported version %d", path, saved.Version)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, Meta{}, fmt.Errorf("stat usage log %s: %w", path, err)
 	}
-	l := New()
-	maps.Copy(l.images, sf.Images)
-	maps.Copy(l.volumes, sf.Volumes)
-	return l, Meta{Found: true, PodStart: sf.PodStart, Written: info.ModTime(), Age: max(now.Sub(info.ModTime()), 0)}, nil
+	log := New()
+	maps.Copy(log.images, saved.Images)
+	maps.Copy(log.volumes, saved.Volumes)
+	return log, Meta{IsFound: true, PodStart: saved.PodStart, Written: info.ModTime(), Age: max(now.Sub(info.ModTime()), 0)}, nil
 }
 
-func (l *Log) Save(path string, podStart time.Time) error {
-	l.saveMu.Lock()
-	defer l.saveMu.Unlock()
-	l.mu.Lock()
+func (log *Log) Save(path string, podStart time.Time) error {
+	log.saveMu.Lock()
+	defer log.saveMu.Unlock()
+	log.mu.Lock()
 	data, err := json.Marshal(stateFile{
 		Version:  stateVersion,
 		PodStart: podStart,
-		Images:   l.images,
-		Volumes:  l.volumes,
+		Images:   log.images,
+		Volumes:  log.volumes,
 	})
-	generation := l.changes
-	l.mu.Unlock()
+	generation := log.changes
+	log.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("encode usage log: %w", err)
 	}
 	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
-	l.mu.Lock()
-	l.saved = generation
-	l.mu.Unlock()
+	log.mu.Lock()
+	log.saved = generation
+	log.mu.Unlock()
 	return nil
 }
 
@@ -113,22 +113,22 @@ func writeAtomic(path string, data []byte) error {
 		return fmt.Errorf("create usage log directory: %w", err)
 	}
 	tmpName := path + ".tmp"
-	tmp, err := os.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	temp, err := os.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create usage log temp file: %w", err)
 	}
 	fail := func(err error) error {
-		tmp.Close()
+		temp.Close()
 		os.Remove(tmpName)
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := temp.Write(data); err != nil {
 		return fail(fmt.Errorf("write usage log: %w", err))
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := temp.Sync(); err != nil {
 		return fail(fmt.Errorf("sync usage log: %w", err))
 	}
-	if err := tmp.Close(); err != nil {
+	if err := temp.Close(); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("close usage log: %w", err)
 	}
@@ -139,85 +139,85 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
-func (l *Log) TouchImage(id string, at time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.touch(l.images, id, at)
+func (log *Log) TouchImage(id string, at time.Time) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.touch(log.images, id, at)
 }
 
-func (l *Log) TouchVolume(name string, at time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.touch(l.volumes, name, at)
+func (log *Log) TouchVolume(name string, at time.Time) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.touch(log.volumes, name, at)
 }
 
-func (l *Log) touch(m map[string]time.Time, key string, at time.Time) {
-	if cur, ok := m[key]; ok && !at.After(cur) {
+func (log *Log) touch(times map[string]time.Time, key string, at time.Time) {
+	if current, ok := times[key]; ok && !at.After(current) {
 		return
 	}
-	m[key] = at
-	l.changes++
+	times[key] = at
+	log.changes++
 }
 
-func (l *Log) DropImage(id string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.drop(l.images, id)
+func (log *Log) DropImage(id string) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.drop(log.images, id)
 }
 
-func (l *Log) DropVolume(name string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.drop(l.volumes, name)
+func (log *Log) DropVolume(name string) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.drop(log.volumes, name)
 }
 
-func (l *Log) drop(m map[string]time.Time, key string) {
-	if _, ok := m[key]; ok {
-		delete(m, key)
-		l.changes++
+func (log *Log) drop(times map[string]time.Time, key string) {
+	if _, ok := times[key]; ok {
+		delete(times, key)
+		log.changes++
 	}
 }
 
-func (l *Log) Reconcile(s inventory.Snapshot, unknownAt time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	imageIDs := make([]string, len(s.Images))
-	for i, img := range s.Images {
-		imageIDs[i] = img.ID
+func (log *Log) Reconcile(snapshot inventory.Snapshot, unknownAt time.Time) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	imageIDs := make([]string, len(snapshot.Images))
+	for i, image := range snapshot.Images {
+		imageIDs[i] = image.ID
 	}
-	volumeNames := make([]string, len(s.Volumes))
-	for i, v := range s.Volumes {
-		volumeNames[i] = v.Name
+	volumeNames := make([]string, len(snapshot.Volumes))
+	for i, volume := range snapshot.Volumes {
+		volumeNames[i] = volume.Name
 	}
-	l.reconcile(l.images, imageIDs, unknownAt)
-	l.reconcile(l.volumes, volumeNames, unknownAt)
+	log.reconcile(log.images, imageIDs, unknownAt)
+	log.reconcile(log.volumes, volumeNames, unknownAt)
 }
 
-func (l *Log) reconcile(m map[string]time.Time, present []string, unknownAt time.Time) {
+func (log *Log) reconcile(times map[string]time.Time, present []string, unknownAt time.Time) {
 	keep := make(map[string]struct{}, len(present))
 	for _, key := range present {
 		keep[key] = struct{}{}
-		if _, ok := m[key]; !ok {
-			m[key] = unknownAt
-			l.changes++
+		if _, ok := times[key]; !ok {
+			times[key] = unknownAt
+			log.changes++
 		}
 	}
-	for key := range m {
+	for key := range times {
 		if _, ok := keep[key]; !ok {
-			delete(m, key)
-			l.changes++
+			delete(times, key)
+			log.changes++
 		}
 	}
 }
 
-func (l *Log) View() View {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return View{Images: maps.Clone(l.images), Volumes: maps.Clone(l.volumes)}
+func (log *Log) View() View {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return View{Images: maps.Clone(log.images), Volumes: maps.Clone(log.volumes)}
 }
 
-func (l *Log) Dirty() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.changes != l.saved
+func (log *Log) IsDirty() bool {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return log.changes != log.saved
 }

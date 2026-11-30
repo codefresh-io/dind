@@ -33,12 +33,12 @@ const (
 
 var tiers = []Tier{TierStartup, TierNormal, TierEmergency}
 
-func (t Tier) String() string {
-	return strconv.Itoa(int(t))
+func (tier Tier) String() string {
+	return strconv.Itoa(int(tier))
 }
 
-func (r Reason) Tier() Tier {
-	switch r {
+func (reason Reason) Tier() Tier {
+	switch reason {
 	case Leftover:
 		return TierStartup
 	case Emergency:
@@ -54,7 +54,7 @@ type StartSummary struct {
 	Volumes           int
 	BuildCacheRecords int
 	BuildCacheBytes   int64
-	StateFound        bool
+	HasState          bool
 	StateAge          time.Duration
 }
 
@@ -67,7 +67,7 @@ type Eviction struct {
 	FreedBytes int64
 	FreeBefore int64
 	FreeAfter  int64
-	DryRun     bool
+	IsDryRun   bool
 }
 
 type NothingLeft struct {
@@ -95,70 +95,70 @@ type Reporter interface {
 }
 
 type logReporter struct {
-	l *slog.Logger
+	logger *slog.Logger
 }
 
-func NewLog(l *slog.Logger) Reporter {
-	return &logReporter{l: l}
+func NewLog(logger *slog.Logger) Reporter {
+	return &logReporter{logger: logger}
 }
 
-func (r *logReporter) Started(s StartSummary) {
-	r.l.LogAttrs(context.Background(), slog.LevelInfo, "cleaner started",
-		slog.Int64("free_bytes", s.Disk.FreeBytes),
-		slog.Int64("total_bytes", s.Disk.TotalBytes),
-		slog.Int64("free_inodes", s.Disk.FreeInodes),
-		slog.Int64("total_inodes", s.Disk.TotalInodes),
-		slog.Int64("min_free_bytes", s.Thresholds.Space.Min),
-		slog.Int64("target_free_bytes", s.Thresholds.Space.Target),
-		slog.Int64("emergency_free_bytes", s.Thresholds.Space.Emergency),
-		slog.Int64("min_free_inodes", s.Thresholds.Inodes.Min),
-		slog.Int64("target_free_inodes", s.Thresholds.Inodes.Target),
-		slog.Int64("emergency_free_inodes", s.Thresholds.Inodes.Emergency),
-		slog.Int("images", s.Images),
-		slog.Int("volumes", s.Volumes),
-		slog.Int("build_cache_records", s.BuildCacheRecords),
-		slog.Int64("build_cache_bytes", s.BuildCacheBytes),
-		slog.Bool("state_found", s.StateFound),
-		slog.Int64("state_age_seconds", int64(s.StateAge/time.Second)),
+func (reporter *logReporter) Started(summary StartSummary) {
+	reporter.logger.LogAttrs(context.Background(), slog.LevelInfo, "cleaner started",
+		slog.Int64("free_bytes", summary.Disk.FreeBytes),
+		slog.Int64("total_bytes", summary.Disk.TotalBytes),
+		slog.Int64("free_inodes", summary.Disk.FreeInodes),
+		slog.Int64("total_inodes", summary.Disk.TotalInodes),
+		slog.Int64("min_free_bytes", summary.Thresholds.Space.Min),
+		slog.Int64("target_free_bytes", summary.Thresholds.Space.Target),
+		slog.Int64("emergency_free_bytes", summary.Thresholds.Space.Emergency),
+		slog.Int64("min_free_inodes", summary.Thresholds.Inodes.Min),
+		slog.Int64("target_free_inodes", summary.Thresholds.Inodes.Target),
+		slog.Int64("emergency_free_inodes", summary.Thresholds.Inodes.Emergency),
+		slog.Int("images", summary.Images),
+		slog.Int("volumes", summary.Volumes),
+		slog.Int("build_cache_records", summary.BuildCacheRecords),
+		slog.Int64("build_cache_bytes", summary.BuildCacheBytes),
+		slog.Bool("state_found", summary.HasState),
+		slog.Int64("state_age_seconds", int64(summary.StateAge/time.Second)),
 	)
 }
 
-func (r *logReporter) Evicted(e Eviction) {
-	msg := "evicted"
-	if e.DryRun {
-		msg = "would evict"
+func (reporter *logReporter) Evicted(eviction Eviction) {
+	message := "evicted"
+	if eviction.IsDryRun {
+		message = "would evict"
 	}
-	attrs := []slog.Attr{slog.String("kind", e.Kind), slog.String("id", e.ID)}
-	if len(e.Tags) > 0 {
-		attrs = append(attrs, slog.String("tags", strings.Join(e.Tags, ",")))
+	attrs := []slog.Attr{slog.String("kind", eviction.Kind), slog.String("id", eviction.ID)}
+	if len(eviction.Tags) > 0 {
+		attrs = append(attrs, slog.String("tags", strings.Join(eviction.Tags, ",")))
 	}
 	attrs = append(attrs,
-		slog.String("last_used", e.LastUsed.UTC().Format(time.RFC3339Nano)),
-		slog.Int("tier", int(e.Reason.Tier())),
-		slog.String("reason", string(e.Reason)),
-		slog.Int64("freed_bytes_approx", e.FreedBytes),
-		slog.Int64("free_before_bytes", e.FreeBefore),
-		slog.Int64("free_after_bytes", e.FreeAfter),
+		slog.String("last_used", eviction.LastUsed.UTC().Format(time.RFC3339Nano)),
+		slog.Int("tier", int(eviction.Reason.Tier())),
+		slog.String("reason", string(eviction.Reason)),
+		slog.Int64("freed_bytes_approx", eviction.FreedBytes),
+		slog.Int64("free_before_bytes", eviction.FreeBefore),
+		slog.Int64("free_after_bytes", eviction.FreeAfter),
 	)
-	r.l.LogAttrs(context.Background(), slog.LevelInfo, msg, attrs...)
+	reporter.logger.LogAttrs(context.Background(), slog.LevelInfo, message, attrs...)
 }
 
-func (r *logReporter) NothingLeft(n NothingLeft) {
-	r.l.LogAttrs(context.Background(), slog.LevelInfo, "nothing left to evict",
-		slog.Int64("free_bytes", n.Disk.FreeBytes),
-		slog.Int("images_in_use", n.Counts.ImagesInUse),
-		slog.Int("volumes_in_use", n.Counts.VolumesInUse),
-		slog.Int("build_cache_in_use", n.Counts.BuildCacheInUse),
-		slog.Int("containers", n.Counts.Containers),
-		slog.Int("pinned", n.Counts.Pinned),
-		slog.Int("this_build", n.Counts.ThisBuild),
+func (reporter *logReporter) NothingLeft(nothingLeft NothingLeft) {
+	reporter.logger.LogAttrs(context.Background(), slog.LevelInfo, "nothing left to evict",
+		slog.Int64("free_bytes", nothingLeft.Disk.FreeBytes),
+		slog.Int("images_in_use", nothingLeft.Counts.ImagesInUse),
+		slog.Int("volumes_in_use", nothingLeft.Counts.VolumesInUse),
+		slog.Int("build_cache_in_use", nothingLeft.Counts.BuildCacheInUse),
+		slog.Int("containers", nothingLeft.Counts.Containers),
+		slog.Int("pinned", nothingLeft.Counts.Pinned),
+		slog.Int("this_build", nothingLeft.Counts.ThisBuild),
 	)
 }
 
-func (r *logReporter) Finished(s EndSummary) {
+func (reporter *logReporter) Finished(summary EndSummary) {
 	attrs := make([]slog.Attr, 0, 9)
 	for _, tier := range tiers {
-		totals := s.Tiers[tier]
+		totals := summary.Tiers[tier]
 		prefix := "tier" + tier.String()
 		attrs = append(attrs,
 			slog.Int(prefix+"_evictions", totals.Count),
@@ -166,9 +166,9 @@ func (r *logReporter) Finished(s EndSummary) {
 		)
 	}
 	attrs = append(attrs,
-		slog.Int("shutdown_containers_removed", s.ContainersRemoved),
-		slog.Int("shutdown_export_images_removed", s.ExportImagesRemoved),
-		slog.Int64("free_bytes", s.FreeBytes),
+		slog.Int("shutdown_containers_removed", summary.ContainersRemoved),
+		slog.Int("shutdown_export_images_removed", summary.ExportImagesRemoved),
+		slog.Int64("free_bytes", summary.FreeBytes),
 	)
-	r.l.LogAttrs(context.Background(), slog.LevelInfo, "cleaner finished", attrs...)
+	reporter.logger.LogAttrs(context.Background(), slog.LevelInfo, "cleaner finished", attrs...)
 }

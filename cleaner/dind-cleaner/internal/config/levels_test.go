@@ -11,14 +11,14 @@ func TestResolve(t *testing.T) {
 	defaultInodes := Thresholds{200000, 250000, 100000}
 
 	tests := []struct {
-		name        string
-		space       Levels
-		inodes      Levels
-		totalInodes int64
-		wantSpace   Thresholds
-		wantInodes  Thresholds
-		wantActive  bool
-		wantNotes   int
+		name          string
+		space         Levels
+		inodes        Levels
+		totalInodes   int64
+		wantSpace     Thresholds
+		wantInodes    Thresholds
+		wantHasInodes bool
+		wantNotes     int
 	}{
 		{"defaults", DefaultLevels(), DefaultLevels(), totalInodes, defaultSpace, defaultInodes, true, 0},
 		{
@@ -50,16 +50,16 @@ func TestResolve(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := Config{Space: tt.space, Inodes: tt.inodes}
-			got, notes := c.Resolve(totalBytes, tt.totalInodes)
+			config := Config{Space: tt.space, Inodes: tt.inodes}
+			got, notes := config.Resolve(totalBytes, tt.totalInodes)
 			if got.Space != tt.wantSpace {
 				t.Errorf("Space = %+v, want %+v", got.Space, tt.wantSpace)
 			}
 			if got.Inodes != tt.wantInodes {
 				t.Errorf("Inodes = %+v, want %+v", got.Inodes, tt.wantInodes)
 			}
-			if got.InodesActive != tt.wantActive {
-				t.Errorf("InodesActive = %v, want %v", got.InodesActive, tt.wantActive)
+			if got.HasInodes != tt.wantHasInodes {
+				t.Errorf("HasInodes = %v, want %v", got.HasInodes, tt.wantHasInodes)
 			}
 			if len(notes) != tt.wantNotes {
 				t.Fatalf("notes = %q, want %d", notes, tt.wantNotes)
@@ -72,11 +72,11 @@ func TestResolve(t *testing.T) {
 }
 
 func TestResolveInodesInvalid(t *testing.T) {
-	c := Config{
+	config := Config{
 		Space:  DefaultLevels(),
 		Inodes: Levels{Level{Percent: 20}, Level{Percent: 15}, Level{Percent: 10}},
 	}
-	got, notes := c.Resolve(16<<30, 1_000_000)
+	got, notes := config.Resolve(16<<30, 1_000_000)
 	if got.Inodes != (Thresholds{200000, 250000, 100000}) {
 		t.Errorf("Inodes = %+v, want the defaults", got.Inodes)
 	}

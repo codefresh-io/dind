@@ -15,21 +15,21 @@ import (
 // includes its bound, so one reading keeps a skipped prune skipped.
 func (manager *Manager) sweep(ctx context.Context, now time.Time) {
 	skipped := map[policy.Key]bool{}
-	var snap *inventory.Snapshot
+	var snapshot *inventory.Snapshot
 	for ctx.Err() == nil {
 		var err error
-		if snap, err = manager.snapshot(ctx, snap); err != nil {
+		if snapshot, err = manager.snapshot(ctx, snapshot); err != nil {
 			manager.logger.Error("cannot list Docker objects", "error", err)
 			return
 		}
 		// The interval counts only from a sweep that could list Docker's
 		// objects; one that could not is tried again on the next tick.
 		manager.lastSweep = now
-		c, ok := first(policy.Expired(manager.input(*snap), now, manager.config.MaxUnusedAge), skipped)
+		candidate, ok := first(policy.Expired(manager.input(*snapshot), now, manager.config.MaxUnusedAge), skipped)
 		if !ok {
 			return
 		}
-		if err := manager.evict(ctx, c, report.AgeLimit, skipped); err != nil {
+		if err := manager.evict(ctx, candidate, report.AgeLimit, skipped); err != nil {
 			return
 		}
 	}

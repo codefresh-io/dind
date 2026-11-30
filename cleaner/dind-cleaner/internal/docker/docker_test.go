@@ -13,31 +13,31 @@ import (
 	"github.com/moby/moby/client"
 )
 
-func newTestClient(t *testing.T, timeout time.Duration, h http.HandlerFunc) *Client {
+func newTestClient(t *testing.T, timeout time.Duration, handler http.HandlerFunc) *Client {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/_ping") {
-			w.Header().Set("Api-Version", "1.52")
-			w.WriteHeader(http.StatusOK)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/_ping") {
+			writer.Header().Set("Api-Version", "1.52")
+			writer.WriteHeader(http.StatusOK)
 			return
 		}
-		h(w, r)
+		handler(writer, request)
 	}))
-	t.Cleanup(srv.Close)
-	c, err := NewClient(timeout, client.WithHost("tcp://"+srv.Listener.Addr().String()))
+	t.Cleanup(server.Close)
+	cli, err := NewClient(timeout, client.WithHost("tcp://"+server.Listener.Addr().String()))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	return c
+	return cli
 }
 
 func TestClientAppliesTimeout(t *testing.T) {
-	c := newTestClient(t, 50*time.Millisecond, func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+	cli := newTestClient(t, 50*time.Millisecond, func(_ http.ResponseWriter, request *http.Request) {
+		<-request.Context().Done()
 	})
 
 	start := time.Now()
-	_, err := c.Snapshot(context.Background())
+	_, err := cli.Snapshot(context.Background())
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Snapshot error = %v, want context.DeadlineExceeded", err)
 	}
@@ -47,13 +47,13 @@ func TestClientAppliesTimeout(t *testing.T) {
 }
 
 func TestIsNotFound(t *testing.T) {
-	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"message":"No such container: gone"}`))
+	cli := newTestClient(t, 5*time.Second, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusNotFound)
+		_, _ = writer.Write([]byte(`{"message":"No such container: gone"}`))
 	})
 
-	_, err := c.ContainerImage(context.Background(), "gone")
+	_, err := cli.ContainerImage(context.Background(), "gone")
 	if err == nil {
 		t.Fatal("ContainerImage of a missing container returned no error")
 	}
@@ -69,14 +69,14 @@ func TestReplayReturnsStoredEventsOfEveryType(t *testing.T) {
 	since := time.Unix(1700000000, 0)
 	until := time.Unix(1700000100, 500)
 	var query url.Values
-	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		query = r.URL.Query()
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		_, _ = w.Write([]byte(`{"Type":"network","Action":"create","Actor":{"ID":"n1"},"timeNano":1700000001000000000}` + "\n" +
+	cli := newTestClient(t, 5*time.Second, func(writer http.ResponseWriter, request *http.Request) {
+		query = request.URL.Query()
+		writer.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = writer.Write([]byte(`{"Type":"network","Action":"create","Actor":{"ID":"n1"},"timeNano":1700000001000000000}` + "\n" +
 			`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":1700000002000000000}` + "\n"))
 	})
 
-	got, err := c.Replay(context.Background(), since, until)
+	got, err := cli.Replay(context.Background(), since, until)
 	if err != nil {
 		t.Fatalf("Replay: %v", err)
 	}
@@ -95,21 +95,21 @@ func TestReplayReturnsStoredEventsOfEveryType(t *testing.T) {
 	if query.Get("since") != "1700000000.000000000" || query.Get("until") != "1700000100.000000500" {
 		t.Errorf("query since=%q until=%q, want 1700000000.000000000 and 1700000100.000000500", query.Get("since"), query.Get("until"))
 	}
-	if f := query.Get("filters"); f != "" {
-		t.Errorf("query filters = %q, want none", f)
+	if filters := query.Get("filters"); filters != "" {
+		t.Errorf("query filters = %q, want none", filters)
 	}
 }
 
 func TestReplayAppliesTimeout(t *testing.T) {
-	c := newTestClient(t, 50*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
+	cli := newTestClient(t, 50*time.Millisecond, func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/x-ndjson")
+		writer.WriteHeader(http.StatusOK)
+		writer.(http.Flusher).Flush()
+		<-request.Context().Done()
 	})
 
 	start := time.Now()
-	if _, err := c.Replay(context.Background(), time.Unix(1, 0), time.Unix(2, 0)); err == nil {
+	if _, err := cli.Replay(context.Background(), time.Unix(1, 0), time.Unix(2, 0)); err == nil {
 		t.Error("Replay of a stream that never ends returned no error")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -118,16 +118,16 @@ func TestReplayAppliesTimeout(t *testing.T) {
 }
 
 func TestEventsEndWithoutErrorWhenDockerClosesTheStream(t *testing.T) {
-	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query().Get("filters"); !strings.Contains(got, "container") {
+	cli := newTestClient(t, 5*time.Second, func(writer http.ResponseWriter, request *http.Request) {
+		if got := request.URL.Query().Get("filters"); !strings.Contains(got, "container") {
 			t.Errorf("query filters = %q, want the type filter", got)
 		}
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		_, _ = w.Write([]byte(`{"Type":"container","Action":"start","Actor":{"ID":"c1","Attributes":{"image":"alpine"}},"timeNano":5}` + "\n"))
+		writer.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = writer.Write([]byte(`{"Type":"container","Action":"start","Actor":{"ID":"c1","Attributes":{"image":"alpine"}},"timeNano":5}` + "\n"))
 	})
 
 	var got []Event
-	for event, err := range c.Events(context.Background(), time.Unix(1, 0), "container", "image") {
+	for event, err := range cli.Events(context.Background(), time.Unix(1, 0), "container", "image") {
 		if err != nil {
 			t.Fatalf("the sequence yielded %v, want it to end without an error", err)
 		}
@@ -139,14 +139,14 @@ func TestEventsEndWithoutErrorWhenDockerClosesTheStream(t *testing.T) {
 }
 
 func TestEventsYieldTheErrorThatBreaksTheStream(t *testing.T) {
-	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		_, _ = w.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n" + `{"Type":`))
+	cli := newTestClient(t, 5*time.Second, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = writer.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n" + `{"Type":`))
 	})
 
 	var got []Event
 	var failures []error
-	for event, err := range c.Events(context.Background(), time.Unix(1, 0), "volume") {
+	for event, err := range cli.Events(context.Background(), time.Unix(1, 0), "volume") {
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -163,15 +163,15 @@ func TestEventsYieldTheErrorThatBreaksTheStream(t *testing.T) {
 
 func TestEventsStopTheRequestWhenTheCallerStopsRanging(t *testing.T) {
 	requestEnded := make(chan struct{})
-	c := newTestClient(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+	cli := newTestClient(t, 5*time.Second, func(writer http.ResponseWriter, request *http.Request) {
 		defer close(requestEnded)
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		_, _ = w.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n"))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
+		writer.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = writer.Write([]byte(`{"Type":"volume","Action":"mount","Actor":{"ID":"v1"},"timeNano":5}` + "\n"))
+		writer.(http.Flusher).Flush()
+		<-request.Context().Done()
 	})
 
-	for range c.Events(context.Background(), time.Unix(1, 0), "volume") {
+	for range cli.Events(context.Background(), time.Unix(1, 0), "volume") {
 		break
 	}
 	select {

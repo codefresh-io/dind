@@ -7,47 +7,47 @@ import (
 	"time"
 )
 
-func env(m map[string]string) func(string) string {
-	return func(key string) string { return m[key] }
+func env(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
 }
 
 func TestLoadDefaults(t *testing.T) {
-	c, notes := Load(env(nil))
-	if !c.Enabled {
+	config, notes := Load(env(nil))
+	if !config.IsEnabled {
 		t.Error("Enabled = false")
 	}
-	if c.DryRun {
+	if config.IsDryRun {
 		t.Error("DryRun = true")
 	}
-	if c.Space != DefaultLevels() || c.Inodes != DefaultLevels() {
-		t.Errorf("levels = %+v / %+v, want defaults", c.Space, c.Inodes)
+	if config.Space != DefaultLevels() || config.Inodes != DefaultLevels() {
+		t.Errorf("levels = %+v / %+v, want defaults", config.Space, config.Inodes)
 	}
-	if c.MaxUnusedAge != 0 {
-		t.Errorf("MaxUnusedAge = %v", c.MaxUnusedAge)
+	if config.MaxUnusedAge != 0 {
+		t.Errorf("MaxUnusedAge = %v", config.MaxUnusedAge)
 	}
-	if len(c.KeepImages) != 0 || len(c.KeepVolumes) != 0 {
-		t.Errorf("keep patterns = %q / %q", c.KeepImages, c.KeepVolumes)
+	if len(config.KeepImages) != 0 || len(config.KeepVolumes) != 0 {
+		t.Errorf("keep patterns = %q / %q", config.KeepImages, config.KeepVolumes)
 	}
 	if len(notes) != 0 {
 		t.Errorf("Notes = %q", notes)
 	}
 	durations := map[string][2]time.Duration{
-		"CheckInterval":       {c.CheckInterval, time.Second},
-		"IdleRecheckInterval": {c.IdleRecheckInterval, 30 * time.Second},
-		"AgeSweepInterval":    {c.AgeSweepInterval, 3600 * time.Second},
-		"StateWriteInterval":  {c.StateWriteInterval, 10 * time.Second},
-		"EventsRetryInterval": {c.EventsRetryInterval, time.Second},
-		"DockerTimeout":       {c.DockerTimeout, 60 * time.Second},
-		"ShutdownTimeout":     {c.ShutdownTimeout, 20 * time.Second},
+		"CheckInterval":       {config.CheckInterval, time.Second},
+		"IdleRecheckInterval": {config.IdleRecheckInterval, 30 * time.Second},
+		"AgeSweepInterval":    {config.AgeSweepInterval, 3600 * time.Second},
+		"StateWriteInterval":  {config.StateWriteInterval, 10 * time.Second},
+		"EventsRetryInterval": {config.EventsRetryInterval, time.Second},
+		"DockerTimeout":       {config.DockerTimeout, 60 * time.Second},
+		"ShutdownTimeout":     {config.ShutdownTimeout, 20 * time.Second},
 	}
-	for name, d := range durations {
-		if d[0] != d[1] {
-			t.Errorf("%s = %v, want %v", name, d[0], d[1])
+	for name, duration := range durations {
+		if duration[0] != duration[1] {
+			t.Errorf("%s = %v, want %v", name, duration[0], duration[1])
 		}
 	}
 }
 
-func pct(p float64) Level { return Level{Percent: p} }
+func pct(percent float64) Level { return Level{Percent: percent} }
 
 func levels(min, target, emergency float64) Levels {
 	return Levels{pct(min), pct(target), pct(emergency)}
@@ -59,19 +59,19 @@ func TestLoadTimings(t *testing.T) {
 		get      func(Config) time.Duration
 		def      time.Duration
 	}{
-		{"CLEANER_CHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.CheckInterval }, time.Second},
-		{"CLEANER_IDLE_RECHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.IdleRecheckInterval }, 30 * time.Second},
-		{"CLEANER_WAKE_RECHECK_INTERVAL_SECONDS", func(c Config) time.Duration { return c.WakeRecheckInterval }, 5 * time.Second},
-		{"CLEANER_AGE_SWEEP_INTERVAL_SECONDS", func(c Config) time.Duration { return c.AgeSweepInterval }, 3600 * time.Second},
-		{"CLEANER_STATE_WRITE_INTERVAL_SECONDS", func(c Config) time.Duration { return c.StateWriteInterval }, 10 * time.Second},
-		{"CLEANER_EVENTS_RETRY_INTERVAL_SECONDS", func(c Config) time.Duration { return c.EventsRetryInterval }, time.Second},
-		{"CLEANER_DOCKER_TIMEOUT_SECONDS", func(c Config) time.Duration { return c.DockerTimeout }, 60 * time.Second},
-		{"CLEANER_SHUTDOWN_TIMEOUT_SECONDS", func(c Config) time.Duration { return c.ShutdownTimeout }, 20 * time.Second},
+		{"CLEANER_CHECK_INTERVAL_SECONDS", func(config Config) time.Duration { return config.CheckInterval }, time.Second},
+		{"CLEANER_IDLE_RECHECK_INTERVAL_SECONDS", func(config Config) time.Duration { return config.IdleRecheckInterval }, 30 * time.Second},
+		{"CLEANER_WAKE_RECHECK_INTERVAL_SECONDS", func(config Config) time.Duration { return config.WakeRecheckInterval }, 5 * time.Second},
+		{"CLEANER_AGE_SWEEP_INTERVAL_SECONDS", func(config Config) time.Duration { return config.AgeSweepInterval }, 3600 * time.Second},
+		{"CLEANER_STATE_WRITE_INTERVAL_SECONDS", func(config Config) time.Duration { return config.StateWriteInterval }, 10 * time.Second},
+		{"CLEANER_EVENTS_RETRY_INTERVAL_SECONDS", func(config Config) time.Duration { return config.EventsRetryInterval }, time.Second},
+		{"CLEANER_DOCKER_TIMEOUT_SECONDS", func(config Config) time.Duration { return config.DockerTimeout }, 60 * time.Second},
+		{"CLEANER_SHUTDOWN_TIMEOUT_SECONDS", func(config Config) time.Duration { return config.ShutdownTimeout }, 20 * time.Second},
 	}
-	for _, f := range fields {
-		t.Run(f.variable+"=5", func(t *testing.T) {
-			c, notes := Load(env(map[string]string{f.variable: "5"}))
-			if got := f.get(c); got != 5*time.Second {
+	for _, field := range fields {
+		t.Run(field.variable+"=5", func(t *testing.T) {
+			config, notes := Load(env(map[string]string{field.variable: "5"}))
+			if got := field.get(config); got != 5*time.Second {
 				t.Errorf("got %v, want 5s", got)
 			}
 			if len(notes) != 0 {
@@ -79,13 +79,13 @@ func TestLoadTimings(t *testing.T) {
 			}
 		})
 		for _, bad := range []string{"0", "-1", "1.5", "abc", "99999999999999999999"} {
-			t.Run(f.variable+"="+bad, func(t *testing.T) {
-				c, notes := Load(env(map[string]string{f.variable: bad}))
-				if got := f.get(c); got != f.def {
-					t.Errorf("got %v, want default %v", got, f.def)
+			t.Run(field.variable+"="+bad, func(t *testing.T) {
+				config, notes := Load(env(map[string]string{field.variable: bad}))
+				if got := field.get(config); got != field.def {
+					t.Errorf("got %v, want default %v", got, field.def)
 				}
-				if len(notes) != 1 || !strings.Contains(notes[0], f.variable) {
-					t.Errorf("Notes = %q, want one naming %s", notes, f.variable)
+				if len(notes) != 1 || !strings.Contains(notes[0], field.variable) {
+					t.Errorf("Notes = %q, want one naming %s", notes, field.variable)
 				}
 			})
 		}
@@ -206,16 +206,16 @@ func TestLoadLevels(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, notes := Load(env(tt.env))
+			config, notes := Load(env(tt.env))
 			wantInodes := tt.wantInodes
 			if wantInodes == (Levels{}) {
 				wantInodes = DefaultLevels()
 			}
-			if c.Space != tt.wantSpace {
-				t.Errorf("Space = %+v, want %+v", c.Space, tt.wantSpace)
+			if config.Space != tt.wantSpace {
+				t.Errorf("Space = %+v, want %+v", config.Space, tt.wantSpace)
 			}
-			if c.Inodes != wantInodes {
-				t.Errorf("Inodes = %+v, want %+v", c.Inodes, wantInodes)
+			if config.Inodes != wantInodes {
+				t.Errorf("Inodes = %+v, want %+v", config.Inodes, wantInodes)
 			}
 			if len(notes) != tt.wantNotes {
 				t.Fatalf("Notes = %q, want %d", notes, tt.wantNotes)
@@ -293,9 +293,9 @@ func TestLoadDryRun(t *testing.T) {
 	}
 	for value, want := range values {
 		t.Run("value="+value, func(t *testing.T) {
-			c, notes := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
-			if c.DryRun != want {
-				t.Errorf("DryRun = %v, want %v", c.DryRun, want)
+			config, notes := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
+			if config.IsDryRun != want {
+				t.Errorf("DryRun = %v, want %v", config.IsDryRun, want)
 			}
 			if len(notes) != 0 {
 				t.Errorf("Notes = %q", notes)
@@ -303,7 +303,7 @@ func TestLoadDryRun(t *testing.T) {
 		})
 	}
 	t.Run("unset", func(t *testing.T) {
-		if c, _ := Load(env(nil)); c.DryRun {
+		if config, _ := Load(env(nil)); config.IsDryRun {
 			t.Error("DryRun = true")
 		}
 	})
@@ -325,9 +325,9 @@ func TestLoadEnabled(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, notes := Load(env(tt.env))
-			if c.Enabled != tt.want {
-				t.Errorf("Enabled = %v, want %v", c.Enabled, tt.want)
+			config, notes := Load(env(tt.env))
+			if config.IsEnabled != tt.want {
+				t.Errorf("Enabled = %v, want %v", config.IsEnabled, tt.want)
 			}
 			if len(notes) != tt.wantNotes {
 				t.Errorf("Notes = %q, want %d", notes, tt.wantNotes)
@@ -357,9 +357,9 @@ func TestLoadMaxUnusedAge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, notes := Load(env(tt.env))
-			if c.MaxUnusedAge != tt.want {
-				t.Errorf("MaxUnusedAge = %v, want %v", c.MaxUnusedAge, tt.want)
+			config, notes := Load(env(tt.env))
+			if config.MaxUnusedAge != tt.want {
+				t.Errorf("MaxUnusedAge = %v, want %v", config.MaxUnusedAge, tt.want)
 			}
 			if len(notes) != tt.wantNotes {
 				t.Fatalf("Notes = %q, want %d", notes, tt.wantNotes)
@@ -372,25 +372,25 @@ func TestLoadMaxUnusedAge(t *testing.T) {
 }
 
 func TestLoadKeepPatterns(t *testing.T) {
-	c, _ := Load(env(map[string]string{
+	config, _ := Load(env(map[string]string{
 		"CLEANER_KEEP_IMAGES":  " alpine:* , ,quay.io/codefresh/* ",
 		"CLEANER_KEEP_VOLUMES": "data-*",
 	}))
-	if want := (Patterns{"alpine:*", "quay.io/codefresh/*"}); !reflect.DeepEqual(c.KeepImages, want) {
-		t.Errorf("KeepImages = %q, want %q", c.KeepImages, want)
+	if want := (Patterns{"alpine:*", "quay.io/codefresh/*"}); !reflect.DeepEqual(config.KeepImages, want) {
+		t.Errorf("KeepImages = %q, want %q", config.KeepImages, want)
 	}
-	if want := (Patterns{"data-*"}); !reflect.DeepEqual(c.KeepVolumes, want) {
-		t.Errorf("KeepVolumes = %q, want %q", c.KeepVolumes, want)
+	if want := (Patterns{"data-*"}); !reflect.DeepEqual(config.KeepVolumes, want) {
+		t.Errorf("KeepVolumes = %q, want %q", config.KeepVolumes, want)
 	}
 }
 
 func TestLoadNotesImagePatternsThatMatchNothing(t *testing.T) {
-	c, notes := Load(env(map[string]string{
+	config, notes := Load(env(map[string]string{
 		"CLEANER_KEEP_IMAGES":  "codefresh/fs-ops,alpine:*,registry:5000/app",
 		"CLEANER_KEEP_VOLUMES": "data",
 	}))
-	if want := (Patterns{"codefresh/fs-ops", "alpine:*", "registry:5000/app"}); !reflect.DeepEqual(c.KeepImages, want) {
-		t.Errorf("KeepImages = %q, want %q: the patterns stay as written", c.KeepImages, want)
+	if want := (Patterns{"codefresh/fs-ops", "alpine:*", "registry:5000/app"}); !reflect.DeepEqual(config.KeepImages, want) {
+		t.Errorf("KeepImages = %q, want %q: the patterns stay as written", config.KeepImages, want)
 	}
 	if len(notes) != 2 {
 		t.Fatalf("Notes = %q, want one for each of the two bare repositories", notes)

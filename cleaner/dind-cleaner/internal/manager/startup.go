@@ -23,30 +23,30 @@ const oldCleanerActionsPrefix = "cleaner_agent_actions_"
 // the state file the usage log was loaded from. Only a failure to list Docker
 // objects at the start is returned; later failures are logged.
 func (manager *Manager) Startup(ctx context.Context, meta usage.Meta) error {
-	snap, err := manager.docker.Snapshot(ctx)
+	snapshot, err := manager.docker.Snapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("list Docker objects: %w", err)
 	}
 	// After a restart inside the same pod, items with no entry may belong to
 	// the running build; otherwise they are cache from before it.
 	unknownAt := manager.podStart.Add(-time.Second)
-	if meta.SamePod(manager.podStart) {
+	if meta.IsSamePod(manager.podStart) {
 		unknownAt = manager.now()
 	}
-	manager.usage.Reconcile(snap, unknownAt)
+	manager.usage.Reconcile(snapshot, unknownAt)
 
-	manager.removeLeftovers(ctx, snap)
+	manager.removeLeftovers(ctx, snapshot)
 	manager.deleteOldCleanerFiles()
 	if manager.config.MaxUnusedAge > 0 {
 		manager.sweep(ctx, manager.now())
 	}
-	manager.reportStart(ctx, snap, meta)
+	manager.reportStart(ctx, snapshot, meta)
 	return nil
 }
 
-func (manager *Manager) removeLeftovers(ctx context.Context, snap inventory.Snapshot) {
+func (manager *Manager) removeLeftovers(ctx context.Context, snapshot inventory.Snapshot) {
 	skipped := map[policy.Key]bool{}
-	for _, leftover := range policy.Leftovers(manager.input(snap)) {
+	for _, leftover := range policy.Leftovers(manager.input(snapshot)) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -61,12 +61,12 @@ func (manager *Manager) deleteOldCleanerFiles() {
 	if err != nil && !os.IsNotExist(err) {
 		manager.logger.Error("cannot list the stat directory", "path", manager.statDir, "error", err)
 	}
-	for _, e := range entries {
-		if !slices.Contains(oldCleanerFiles, e.Name()) && !strings.HasPrefix(e.Name(), oldCleanerActionsPrefix) {
+	for _, entry := range entries {
+		if !slices.Contains(oldCleanerFiles, entry.Name()) && !strings.HasPrefix(entry.Name(), oldCleanerActionsPrefix) {
 			continue
 		}
-		path := filepath.Join(manager.statDir, e.Name())
-		if manager.config.DryRun {
+		path := filepath.Join(manager.statDir, entry.Name())
+		if manager.config.IsDryRun {
 			manager.logger.Info("would delete the old cleaner's file", "path", path)
 			continue
 		}
@@ -79,24 +79,24 @@ func (manager *Manager) deleteOldCleanerFiles() {
 // reportStart reports the start summary from a new snapshot, or from fallback
 // when Docker cannot be listed.
 func (manager *Manager) reportStart(ctx context.Context, fallback inventory.Snapshot, meta usage.Meta) {
-	snap, err := manager.docker.Snapshot(ctx)
+	snapshot, err := manager.docker.Snapshot(ctx)
 	if err != nil {
 		manager.logger.Error("cannot list Docker objects for the start summary; using the startup listing", "error", err)
-		snap = fallback
+		snapshot = fallback
 	}
 	stat, _ := manager.diskStat()
 	var cacheBytes int64
-	for _, r := range snap.BuildCache {
-		cacheBytes += r.Size
+	for _, record := range snapshot.BuildCache {
+		cacheBytes += record.Size
 	}
 	manager.reporter.Started(report.StartSummary{
 		Disk:              stat,
 		Thresholds:        manager.thresholds,
-		Images:            len(snap.Images),
-		Volumes:           len(snap.Volumes),
-		BuildCacheRecords: len(snap.BuildCache),
+		Images:            len(snapshot.Images),
+		Volumes:           len(snapshot.Volumes),
+		BuildCacheRecords: len(snapshot.BuildCache),
 		BuildCacheBytes:   cacheBytes,
-		StateFound:        meta.Found,
+		HasState:          meta.IsFound,
 		StateAge:          meta.Age,
 	})
 }

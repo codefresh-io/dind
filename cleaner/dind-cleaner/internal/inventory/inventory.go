@@ -11,9 +11,9 @@ type Image struct {
 }
 
 type Volume struct {
-	Name      string
-	Created   time.Time
-	Anonymous bool
+	Name        string
+	Created     time.Time
+	IsAnonymous bool
 }
 
 // The build-cache record types that a prune leaves alone unless it is told to
@@ -29,8 +29,8 @@ type CacheRecord struct {
 	Size     int64
 	Created  time.Time
 	LastUsed time.Time
-	InUse    bool
-	Shared   bool
+	IsInUse  bool
+	IsShared bool
 }
 
 // ContainerExited is the state of a container that ran and stopped, as Docker

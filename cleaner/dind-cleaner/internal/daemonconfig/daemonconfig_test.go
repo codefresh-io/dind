@@ -9,15 +9,15 @@ import (
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 )
 
-var th = config.DiskThresholds{Space: config.Thresholds{Min: 200, Target: 250, Emergency: 100}}
+var thresholds = config.DiskThresholds{Space: config.Thresholds{Min: 200, Target: 250, Emergency: 100}}
 
 func decode(t *testing.T, b []byte) map[string]any {
 	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	var object map[string]any
+	if err := json.Unmarshal(b, &object); err != nil {
 		t.Fatalf("output is not a JSON object: %v: %s", err, b)
 	}
-	return m
+	return object
 }
 
 func wantGC(minFree string) map[string]any {
@@ -30,15 +30,15 @@ func wantGC(minFree string) map[string]any {
 }
 
 func TestGenerateAddsBackstop(t *testing.T) {
-	in := `{"hosts":["unix:///var/run/docker.sock"],"builder":{"entitlements":{"network-host":true}}}`
-	out, gc, err := Generate([]byte(in), th, 1000, 30)
+	input := `{"hosts":["unix:///var/run/docker.sock"],"builder":{"entitlements":{"network-host":true}}}`
+	out, gc, err := Generate([]byte(input), thresholds, 1000, 30)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	if got := decode(t, gc); !reflect.DeepEqual(got, wantGC("80")) {
 		t.Errorf("returned gc section = %v, want %v", got, wantGC("80"))
 	}
-	got, want := decode(t, out), decode(t, []byte(in))
+	got, want := decode(t, out), decode(t, []byte(input))
 	if !reflect.DeepEqual(got["hosts"], want["hosts"]) {
 		t.Errorf("hosts = %v, want %v", got["hosts"], want["hosts"])
 	}
@@ -50,7 +50,7 @@ func TestGenerateAddsBackstop(t *testing.T) {
 		t.Errorf("builder.gc = %v, want %v", builder["gc"], wantGC("80"))
 	}
 
-	out, _, err = Generate([]byte(in), th, 1000, 0)
+	out, _, err = Generate([]byte(input), thresholds, 1000, 0)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestGenerateAddsBackstop(t *testing.T) {
 }
 
 func TestGenerateEmptyObject(t *testing.T) {
-	out, gc, err := Generate([]byte(`{}`), th, 1000, 30)
+	out, gc, err := Generate([]byte(`{}`), thresholds, 1000, 30)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -73,28 +73,28 @@ func TestGenerateEmptyObject(t *testing.T) {
 }
 
 func TestGenerateKeepsCustomerGC(t *testing.T) {
-	for _, in := range []string{
+	for _, input := range []string{
 		`{"builder":{"gc":{"enabled":false}}}`,
 		`{"Builder":{"GC":{}}}`,
 		`{"builder":{"Gc":{"policy":[]}}}`,
 	} {
-		out, gc, err := Generate([]byte(in), th, 1000, 30)
+		out, gc, err := Generate([]byte(input), thresholds, 1000, 30)
 		if err != nil {
-			t.Fatalf("Generate(%s): %v", in, err)
+			t.Fatalf("Generate(%s): %v", input, err)
 		}
 		if gc != nil {
-			t.Errorf("Generate(%s): returned gc section = %s, want none", in, gc)
+			t.Errorf("Generate(%s): returned gc section = %s, want none", input, gc)
 		}
-		if !bytes.Equal(out, []byte(in)) {
-			t.Errorf("Generate(%s) = %s, want input unchanged", in, out)
+		if !bytes.Equal(out, []byte(input)) {
+			t.Errorf("Generate(%s) = %s, want input unchanged", input, out)
 		}
 	}
 }
 
 func TestGenerateRejectsBadInput(t *testing.T) {
-	for _, in := range []string{`{"hosts":`, `[]`, `{"builder":[]}`} {
-		if _, _, err := Generate([]byte(in), th, 1000, 30); err == nil {
-			t.Errorf("Generate(%s): err = nil, want error", in)
+	for _, input := range []string{`{"hosts":`, `[]`, `{"builder":[]}`} {
+		if _, _, err := Generate([]byte(input), thresholds, 1000, 30); err == nil {
+			t.Errorf("Generate(%s): err = nil, want error", input)
 		}
 	}
 }

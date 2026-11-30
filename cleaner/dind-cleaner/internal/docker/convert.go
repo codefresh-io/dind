@@ -17,77 +17,77 @@ import (
 
 const anonymousVolumeLabel = "com.docker.volume.anonymous"
 
-func toImage(s image.Summary) inventory.Image {
+func toImage(from image.Summary) inventory.Image {
 	return inventory.Image{
-		ID:      s.ID,
-		Tags:    withoutPlaceholders(s.RepoTags),
-		Digests: withoutPlaceholders(s.RepoDigests),
-		Created: time.Unix(s.Created, 0),
-		Labels:  s.Labels,
+		ID:      from.ID,
+		Tags:    withoutPlaceholders(from.RepoTags),
+		Digests: withoutPlaceholders(from.RepoDigests),
+		Created: time.Unix(from.Created, 0),
+		Labels:  from.Labels,
 	}
 }
 
 func withoutPlaceholders(refs []string) []string {
 	var out []string
-	for _, r := range refs {
-		if !strings.Contains(r, "<none>") {
-			out = append(out, r)
+	for _, ref := range refs {
+		if !strings.Contains(ref, "<none>") {
+			out = append(out, ref)
 		}
 	}
 	return out
 }
 
-func toVolume(v volume.Volume) inventory.Volume {
-	_, anonymous := v.Labels[anonymousVolumeLabel]
-	created, err := time.Parse(time.RFC3339Nano, v.CreatedAt)
+func toVolume(from volume.Volume) inventory.Volume {
+	_, isAnonymous := from.Labels[anonymousVolumeLabel]
+	created, err := time.Parse(time.RFC3339Nano, from.CreatedAt)
 	if err != nil {
 		created = time.Time{}
 	}
-	return inventory.Volume{Name: v.Name, Created: created, Anonymous: anonymous}
+	return inventory.Volume{Name: from.Name, Created: created, IsAnonymous: isAnonymous}
 }
 
-func toContainer(s container.Summary) inventory.Container {
+func toContainer(from container.Summary) inventory.Container {
 	var volumes []string
-	for _, m := range s.Mounts {
-		if m.Type == mount.TypeVolume {
-			volumes = append(volumes, m.Name)
+	for _, mountPoint := range from.Mounts {
+		if mountPoint.Type == mount.TypeVolume {
+			volumes = append(volumes, mountPoint.Name)
 		}
 	}
 	return inventory.Container{
-		ID:      s.ID,
-		ImageID: s.ImageID,
-		State:   string(s.State),
-		Created: time.Unix(s.Created, 0),
+		ID:      from.ID,
+		ImageID: from.ImageID,
+		State:   string(from.State),
+		Created: time.Unix(from.Created, 0),
 		Volumes: volumes,
 	}
 }
 
-func toCacheRecord(r build.CacheRecord) inventory.CacheRecord {
-	lastUsed := r.CreatedAt
-	if r.LastUsedAt != nil {
-		lastUsed = *r.LastUsedAt
+func toCacheRecord(from build.CacheRecord) inventory.CacheRecord {
+	lastUsed := from.CreatedAt
+	if from.LastUsedAt != nil {
+		lastUsed = *from.LastUsedAt
 	}
 	return inventory.CacheRecord{
-		ID:       r.ID,
-		Type:     r.Type,
-		Size:     r.Size,
-		Created:  r.CreatedAt,
+		ID:       from.ID,
+		Type:     from.Type,
+		Size:     from.Size,
+		Created:  from.CreatedAt,
 		LastUsed: lastUsed,
-		InUse:    r.InUse,
-		Shared:   r.Shared,
+		IsInUse:  from.InUse,
+		IsShared: from.Shared,
 	}
 }
 
-func toEvent(m events.Message) Event {
+func toEvent(from events.Message) Event {
 	return Event{
-		Type:   string(m.Type),
-		Action: string(m.Action),
-		ID:     m.Actor.ID,
-		Image:  m.Actor.Attributes["image"],
-		Time:   time.Unix(0, m.TimeNano),
+		Type:   string(from.Type),
+		Action: string(from.Action),
+		ID:     from.Actor.ID,
+		Image:  from.Actor.Attributes["image"],
+		Time:   time.Unix(0, from.TimeNano),
 	}
 }
 
-func stamp(t time.Time) string {
-	return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond())
+func stamp(at time.Time) string {
+	return fmt.Sprintf("%d.%09d", at.Unix(), at.Nanosecond())
 }
