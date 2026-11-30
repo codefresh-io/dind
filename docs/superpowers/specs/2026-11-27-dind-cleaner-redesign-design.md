@@ -169,7 +169,7 @@ The order follows harm. Losing a pulled image costs a re-pull. Losing an exited 
 
 `CLEANER_KEEP_IMAGES` and `CLEANER_KEEP_VOLUMES` take comma-separated glob patterns, matched against any of an image's tags or digests, or a volume's name. Pinned items are never evicted.
 
-`*` matches any run of characters, including `/`. Matching is case-sensitive and uses the reference exactly as Docker lists it, for example `alpine:3.20`, not `docker.io/library/alpine:3.20`.
+`*` matches any run of characters, including `/`. Matching is case-sensitive and uses the reference exactly as Docker lists it, for example `alpine:3.20`, not `docker.io/library/alpine:3.20`. An image pattern with no tag, no digest and no `*` therefore matches nothing; the cleaner logs a note for it at startup.
 
 A container is removed with its anonymous volumes unless a volume it mounts is pinned; then it is removed without its volumes, and its unpinned anonymous volumes become candidates later.
 
@@ -361,3 +361,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: with `USE_DIND_IMAGES_LIB` set and no library directory available, `run.sh` gives the cleaner the root `dockerd` really runs on. `run.sh` points `DOCKERD_DATA_ROOT` at the library's destination before it knows a library was moved there; the old scripts fell back to the default root when that variable was not exported, while the new commands were handed a directory that does not exist, so the cleaner exited and was restarted for the life of the pod. `DOCKERD_DATA_ROOT` itself is unchanged, because the SIGTERM trap removes it in this mode. Decided by the user.
 - 2026-11-30: when only inodes are short, a build-cache prune is bounded to the bytes between the minimum and the target level. The pull-request review found that the bound was computed from bytes alone, so under inode pressure a prune removed its whole batch, and an inode emergency removed all unused build cache. Decided by the user.
 - 2026-11-30: open question: whether a build-cache record that newer records were built on can be pruned before them. Docker may list such a record as unused with its own, older last use, in which case tier 1 queues it by that time and its prune deletes nothing until the newer records are gone. `TestFactBuildCacheChain` checks it; it has not run yet. Until then a prune that deletes nothing is logged as an ordinary outcome, not as a failed eviction. If the fact test fails, the fix is to date a record by the newest last use among the records built on it. Decided by the user.
+- 2026-11-30: an image pin with no tag, no digest and no `*`, the style of the removed `preserved-images` file, is logged at startup as matching nothing. Matching stays exact. Decided by the user.

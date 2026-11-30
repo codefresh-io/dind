@@ -35,6 +35,14 @@ func globMatch(pattern, name string) bool {
 	return strings.HasSuffix(name, last)
 }
 
+// isBareRepository reports whether an image pattern names a repository with
+// no tag, no digest and no wildcard. Docker lists an image as repository:tag
+// or repository@digest, so such a pattern matches nothing.
+func isBareRepository(pattern string) bool {
+	name := pattern[strings.LastIndex(pattern, "/")+1:]
+	return !strings.Contains(pattern, "*") && !strings.ContainsAny(name, ":@")
+}
+
 func parsePatterns(value string) Patterns {
 	var patterns Patterns
 	for _, field := range strings.Split(value, ",") {

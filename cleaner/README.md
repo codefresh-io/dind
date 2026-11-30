@@ -192,6 +192,7 @@ At startup one log line lists every old variable that is set and what was done w
 
 - `*` is the only wildcard. It matches any run of characters, including `/`.
 - Matching is case-sensitive and uses the reference exactly as Docker lists it. Write `alpine:3.20`, not `docker.io/library/alpine:3.20`.
+- An image pattern with no tag, no digest and no `*`, such as `codefresh/fs-ops`, matches nothing, because Docker lists an image as `repository:tag` or `repository@digest`. The cleaner logs a note for such a pattern at startup. Write `codefresh/fs-ops:*` to pin every tag.
 - A pinned item is never removed, including at shutdown.
 - A container that mounts a pinned volume is removed without its volumes.
 - There are no built-in pins.

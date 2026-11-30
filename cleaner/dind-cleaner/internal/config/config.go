@@ -44,6 +44,11 @@ func Load(getenv func(string) string) Config {
 		DockerTimeout:       l.seconds("CLEANER_DOCKER_TIMEOUT_SECONDS", 60),
 		ShutdownTimeout:     l.seconds("CLEANER_SHUTDOWN_TIMEOUT_SECONDS", 20),
 	}
+	for _, pattern := range c.KeepImages {
+		if isBareRepository(pattern) {
+			l.notef("CLEANER_KEEP_IMAGES pattern %q has no tag, digest or *, so it matches no image; use %q to pin every tag", pattern, pattern+":*")
+		}
+	}
 	c.Enabled = l.enabled()
 	c.Space = l.levels(levelVars{"space", "CLEANER_SPACE", "DISK_USAGE_THRESHOLD", false})
 	c.Inodes = l.levels(levelVars{"inodes", "CLEANER_INODES", "INODES_USAGE_THRESHOLD", true})

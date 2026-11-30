@@ -382,6 +382,24 @@ func TestLoadKeepPatterns(t *testing.T) {
 	}
 }
 
+func TestLoadNotesImagePatternsThatMatchNothing(t *testing.T) {
+	c := Load(env(map[string]string{
+		"CLEANER_KEEP_IMAGES":  "codefresh/fs-ops,alpine:*,registry:5000/app",
+		"CLEANER_KEEP_VOLUMES": "data",
+	}))
+	if want := (Patterns{"codefresh/fs-ops", "alpine:*", "registry:5000/app"}); !reflect.DeepEqual(c.KeepImages, want) {
+		t.Errorf("KeepImages = %q, want %q: the patterns stay as written", c.KeepImages, want)
+	}
+	if len(c.Notes) != 2 {
+		t.Fatalf("Notes = %q, want one for each of the two bare repositories", c.Notes)
+	}
+	for i, pattern := range []string{"codefresh/fs-ops", "registry:5000/app"} {
+		if !strings.Contains(c.Notes[i], `"`+pattern+`"`) || !strings.Contains(c.Notes[i], `"`+pattern+`:*"`) {
+			t.Errorf("note %q does not name %s and what to write", c.Notes[i], pattern)
+		}
+	}
+}
+
 func TestLoadOldVariablesNote(t *testing.T) {
 	c := Load(env(map[string]string{
 		"CLEAN_DOCKER":         "true",

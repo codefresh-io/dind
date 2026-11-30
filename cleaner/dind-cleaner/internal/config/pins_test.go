@@ -2,6 +2,25 @@ package config
 
 import "testing"
 
+func TestIsBareRepository(t *testing.T) {
+	for pattern, want := range map[string]bool{
+		"codefresh/fs-ops":         true,
+		"alpine":                   true,
+		"registry:5000/app":        true,
+		"alpine:3.20":              false,
+		"registry:5000/app:1":      false,
+		"alpine@sha256:ab":         false,
+		"quay.io/codefresh/*":      false,
+		"*":                        false,
+		"quay.io/*/fs-ops":         false,
+		"quay.io/codefresh/fs-ops": true,
+	} {
+		if got := isBareRepository(pattern); got != want {
+			t.Errorf("isBareRepository(%q) = %t, want %t", pattern, got, want)
+		}
+	}
+}
+
 func TestPatterns(t *testing.T) {
 	tests := []struct {
 		name     string
