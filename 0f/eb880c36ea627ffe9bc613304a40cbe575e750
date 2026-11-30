@@ -1,0 +1,28 @@
+cleaner/README.md
+  s_f03e2b02bb7f6c::t_7b0c91a6739741 82-83,182,302
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-comparison.md
+  s_f03e2b02bb7f6c::t_7b0c91a6739741 61,101
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_f03e2b02bb7f6c::t_7b0c91a6739741 129-130,261,368
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0feb880c36ea627ffe9bc613304a40cbe575e750",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
