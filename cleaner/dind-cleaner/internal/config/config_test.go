@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -187,9 +188,13 @@ func TestLoadLevels(t *testing.T) {
 }
 
 func TestLoadSwitches(t *testing.T) {
-	values := map[string]bool{
-		"": false, "false": false, "0": false, "FALSE": false, " ": false,
-		"1": true, "true": true, " TRUE ": true, "yes": true, "on": true, "maybe": true,
+	values := map[string]struct {
+		isOn      bool
+		wantNotes int
+	}{
+		"": {false, 0}, " ": {false, 0}, "false": {false, 0}, "FALSE": {false, 0}, "0": {false, 0},
+		"true": {true, 0}, " TRUE ": {true, 0}, "1": {true, 0},
+		"yes": {false, 1}, "on": {false, 1}, "2": {false, 1}, "flase": {false, 1},
 	}
 	switches := map[string]func(Config) bool{
 		"CLEANER_DISABLED": func(config Config) bool { return config.IsDisabled },
@@ -199,11 +204,14 @@ func TestLoadSwitches(t *testing.T) {
 		for value, want := range values {
 			t.Run(name+"="+value, func(t *testing.T) {
 				config, notes := Load(env(map[string]string{name: value}))
-				if got := get(config); got != want {
-					t.Errorf("got %v, want %v", got, want)
+				if got := get(config); got != want.isOn {
+					t.Errorf("got %v, want %v", got, want.isOn)
 				}
-				if len(notes) != 0 {
-					t.Errorf("Notes = %q", notes)
+				if len(notes) != want.wantNotes {
+					t.Fatalf("Notes = %q, want %d", notes, want.wantNotes)
+				}
+				if want.wantNotes == 1 && !strings.Contains(notes[0], name+"="+strconv.Quote(value)) {
+					t.Errorf("note %q does not name the variable and its value", notes[0])
 				}
 			})
 		}

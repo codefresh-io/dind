@@ -114,12 +114,16 @@ func (loader *envLoader) maxUnusedAge() time.Duration {
 	return time.Duration(hours) * time.Hour
 }
 
-// isOn reads a switch. It is on for any non-empty value other than "false"
-// and "0", so every switch is off when unset.
+// isOn reads a switch: "true" or "1" turn it on, and "false", "0" or nothing
+// leave it off. Any other value is noted and leaves it off as well.
 func (loader *envLoader) isOn(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(loader.getenv(name))) {
-	case "", "0", "false":
+	value := loader.getenv(name)
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "1":
+		return true
+	case "", "false", "0":
 		return false
 	}
-	return true
+	loader.notef("%s=%q is not true, 1, false or 0; it stays off", name, value)
+	return false
 }

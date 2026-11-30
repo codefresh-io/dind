@@ -157,7 +157,7 @@ A size needs a unit, such as `5GB` (5 × 2^30 bytes), `512m` or `4096b`. A bare 
 
 Set the three levels of a resource (space or inodes) together or not at all. All three fall back to the defaults, with a log line, when only one or two of them are set, when one cannot be read, or when they do not satisfy `0 < emergency < min < target < total`.
 
-The two switches, `CLEANER_DISABLED` and `CLEANER_DRY_RUN`, are off when unset. Each ignores case and surrounding spaces and is on for any non-empty value other than `false` or `0`.
+The two switches, `CLEANER_DISABLED` and `CLEANER_DRY_RUN`, are off when unset. Each accepts `true`, `1`, `false` and `0`, ignoring case and surrounding spaces. Any other value is logged and the switch stays off: `CLEANER_DRY_RUN=yes` is not a dry run.
 
 ### Timing
 
