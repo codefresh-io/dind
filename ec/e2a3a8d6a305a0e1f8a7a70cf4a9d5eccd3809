@@ -1,0 +1,27 @@
+cleaner/README.md
+  s_f03e2b02bb7f6c::t_74f7e60d3602e0 226-227
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_f03e2b02bb7f6c::t_9f98cf02b9509b 376
+  s_f03e2b02bb7f6c::t_b031d2520cdd50 195-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ece2a3a8d6a305a0e1f8a7a70cf4a9d5eccd3809",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "unknown"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
