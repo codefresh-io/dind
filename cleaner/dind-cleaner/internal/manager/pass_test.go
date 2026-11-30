@@ -1,9 +1,11 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -205,6 +207,33 @@ func TestPassBoundsBuildCachePrune(t *testing.T) {
 			t.Errorf("evicted = %+v, want only B", rec.evicted)
 		}
 	})
+}
+
+func TestAnEmptyPruneIsNotLoggedAsAFailure(t *testing.T) {
+	m, f, _, clk := newManager(t, nil)
+	var log bytes.Buffer
+	m.d.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	f.disk.stat.FreeBytes = 150
+	f.snap.BuildCache = []inventory.CacheRecord{
+		{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},
+	}
+	f.pruneNoop = true
+	addImage(m, f, "B", at(-10), 100)
+	f.fail["image:B"] = errors.New("conflict")
+
+	tick(m, clk, 0)
+
+	for _, want := range []string{
+		`level=INFO msg="build-cache prune deleted nothing; skipping the batch for this pass"`,
+		`level=WARN msg="eviction failed; skipping it for this pass" kind=image id=B`,
+	} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log has no %s:\n%s", want, log.String())
+		}
+	}
+	if n := strings.Count(log.String(), "eviction failed"); n != 1 {
+		t.Errorf("%d evictions logged as failed, want only the image:\n%s", n, log.String())
+	}
 }
 
 func TestPassBoundsBuildCachePruneWhenOnlyInodesAreShort(t *testing.T) {

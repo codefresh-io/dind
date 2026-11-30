@@ -306,6 +306,67 @@ func TestFactBuildCachePruneUntil(t *testing.T) {
 	}
 }
 
+// TestFactBuildCacheChain checks what tier 1 assumes about a chain of build
+// steps: a record listed as an unused, unshared regular record last used
+// before a bound is deleted by a prune with that bound, also when a later
+// build used only the end of its chain.
+func TestFactBuildCacheChain(t *testing.T) {
+	p, busybox := startFactPod(t)
+	ctx := t.Context()
+	chain := func(steps int) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "FROM %s\n", busybox)
+		for n := 1; n <= steps; n++ {
+			fmt.Fprintf(&b, "RUN echo chain-%d > /chain-%d\n", n, n)
+		}
+		return b.String()
+	}
+	p.BuildKit(chain(3), "--output", "type=cacheonly")
+	time.Sleep(3 * time.Second)
+	bound := time.Now()
+	time.Sleep(3 * time.Second)
+	p.BuildKit(chain(4), "--output", "type=cacheonly")
+
+	before := p.BuildCache()
+	logBuildCache(t, "after the second build", before)
+	var steps, old []build.CacheRecord
+	for _, r := range before {
+		if !strings.Contains(r.Description, "chain-") {
+			continue
+		}
+		steps = append(steps, r)
+		t.Logf("chain record %s parents=%v %q", r.ID, r.Parents, r.Description)
+		if r.Type == "regular" && !r.InUse && !r.Shared && r.LastUsedAt != nil && r.LastUsedAt.Before(bound) {
+			old = append(old, r)
+		}
+	}
+	if len(steps) < 4 {
+		t.Fatalf("found %d build cache records for the chain steps, want at least 4", len(steps))
+	}
+	if len(old) == 0 {
+		t.Logf("no chain record kept a last use before %s: using the end of a chain renews the whole chain", apiTime(bound))
+	}
+
+	res, err := p.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+		Filters: client.Filters{}.Add("until", apiTime(bound))})
+	if err != nil {
+		t.Fatalf("pruning build cache until %s: %v", apiTime(bound), err)
+	}
+	t.Logf("prune until %s deleted %v", apiTime(bound), res.Report.CachesDeleted)
+	for _, r := range old {
+		if !contains(res.Report.CachesDeleted, r.ID) {
+			t.Errorf("record %s (%q, parents %v) is listed as unused and last used at %s, before the bound, but the prune kept it: "+
+				"tier 1 queues it by that time and its prune deletes nothing until the records built on it are gone",
+				r.ID, r.Description, r.Parents, r.LastUsedAt.Format(time.RFC3339Nano))
+		}
+	}
+	for _, r := range steps {
+		if r.LastUsedAt != nil && r.LastUsedAt.After(bound) && contains(res.Report.CachesDeleted, r.ID) {
+			t.Errorf("prune until %s deleted %s (%q), used after the bound", apiTime(bound), r.ID, r.Description)
+		}
+	}
+}
+
 func TestFactBuildCachePruneBound(t *testing.T) {
 	p, busybox := startFactPod(t)
 	ctx := t.Context()

@@ -23,6 +23,11 @@ const (
 	stopped
 )
 
+// errNothingPruned is a build-cache prune that deleted no record. It takes
+// the batch out of the pass like a failed removal, but it is an ordinary
+// outcome and is not logged as a failure.
+var errNothingPruned = errors.New("build-cache prune deleted nothing")
+
 type passResult struct {
 	outcome  outcome
 	stat     disk.Stat
@@ -158,7 +163,11 @@ func (m *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reaso
 		return nil
 	}
 	if err := m.remove(ctx, c, tier, snap, p); err != nil {
-		m.d.Logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
+		if errors.Is(err, errNothingPruned) {
+			m.d.Logger.Info("build-cache prune deleted nothing; skipping the batch for this pass", "id", e.ID)
+		} else {
+			m.d.Logger.Warn("eviction failed; skipping it for this pass", "kind", e.Kind, "id", e.ID, "error", err)
+		}
 		skipped[c.Key()] = true
 		return nil
 	}
@@ -208,7 +217,7 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 			return err
 		}
 		if deleted == 0 {
-			return errors.New("build-cache prune deleted nothing")
+			return errNothingPruned
 		}
 		return nil
 	}
