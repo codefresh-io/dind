@@ -54,11 +54,13 @@ export POD_NAME=${POD_NAME:-$(hostname)}
 echo "${POD_NAME} ${CURRENT_TS}" >> ${DIND_VOLUME_USED_BY_PODS_FILE}
 POD_START_TS=${CURRENT_TS}
 
+# The cleaner reads CLEANER_SHUTDOWN_TIMEOUT_SECONDS too, so this accepts what
+# it accepts: whole seconds from 1 to 9223372036, the longest a Go duration holds.
 seconds_or_default() {
   local value="${!1}"
   if [[ -z "${value}" ]]; then
     echo "$2"
-  elif [[ "${value}" =~ ^[1-9][0-9]*$ ]]; then
+  elif [[ "${value}" =~ ^[1-9][0-9]{0,9}$ ]] && (( value <= 9223372036 )); then
     echo "${value}"
   else
     echo "Invalid $1='${value}', using default $2" >&2
@@ -77,6 +79,7 @@ cleaner_supervisor() {
     [[ -n "${terminating}" ]] && kill -TERM "${pid}" 2>/dev/null
     wait "${pid}"; rc=$?
     while kill -0 "${pid}" 2>/dev/null; do wait "${pid}"; rc=$?; done
+    pid=""
     [[ -n "${terminating}" || ${rc} -eq 0 ]] && break
     echo "dind-cleaner exited with code ${rc}, restarting in ${CLEANER_RESTART_INTERVAL_SECONDS}s"
     sleep "${CLEANER_RESTART_INTERVAL_SECONDS}" &
@@ -85,7 +88,9 @@ cleaner_supervisor() {
 }
 
 # kill -0 would accept a reused PID, and inside a trap bash's job table can
-# still list a child that has already exited, so ask /proc instead.
+# still list a child that has already exited, so ask /proc instead. The
+# supervisor is a subshell of this script and carries its command line, so
+# this relies on the script being started under the name run.sh.
 cleaner_supervisor_running() {
   [[ -n "${CLEANER_SUPERVISOR_PID}" ]] && grep -q 'run\.sh' "/proc/${CLEANER_SUPERVISOR_PID}/cmdline" 2>/dev/null
 }
