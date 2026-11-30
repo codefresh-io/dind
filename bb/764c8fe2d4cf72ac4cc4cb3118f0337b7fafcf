@@ -1,0 +1,31 @@
+dind-cleaner/integration/docker_behaviour_test.go
+  s_68169885adf659::t_a80ac4a834ee57 1-653
+Makefile
+  s_68169885adf659::t_69fd1cc9393d8a 5,18-19
+dind-cleaner/README.md
+  s_68169885adf659::t_69fd1cc9393d8a 314,316
+  s_68169885adf659::t_f4baeb1bb236a6 313
+README.md
+  s_68169885adf659::t_f4baeb1bb236a6 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bb764c8fe2d4cf72ac4cc4cb3118f0337b7fafcf",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_68169885adf659": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "191e40e0-d392-44a7-baa1-c783e4b8c271",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
