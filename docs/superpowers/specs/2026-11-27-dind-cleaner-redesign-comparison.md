@@ -68,10 +68,10 @@ Companion to `2026-11-27-dind-cleaner-redesign-design.md`.
 
 | | Current | Proposed |
 |---|---|---|
-| On and off | `CLEAN_DOCKER` for shutdown cleanup, `DISABLE_CLEANER_AGENT` for mid-run. | `CLEANER_ENABLED`. Both old switches set to "off" still disable it. |
-| Retention | `IMAGE_RETAIN_PERIOD`, `VOLUMES_RETAIN_PERIOD`. | None by default. Optional `CLEANER_MAX_UNUSED_AGE_HOURS`. The old variables are ignored. |
-| Frequency | `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`. | Not needed. The old variables are ignored. |
-| Thresholds | `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, used at shutdown only. | `CLEANER_SPACE_MIN_FREE`, `CLEANER_SPACE_TARGET_FREE`, `CLEANER_SPACE_EMERGENCY_FREE`, plus `CLEANER_INODES_*` variants. The old thresholds are still honoured when the new ones are unset. |
+| On and off | `CLEAN_DOCKER` for shutdown cleanup, `DISABLE_CLEANER_AGENT` for mid-run. | `CLEANER_ENABLED`. The old switches are not read. |
+| Retention | `IMAGE_RETAIN_PERIOD`, `VOLUMES_RETAIN_PERIOD`. | None by default. Optional `CLEANER_MAX_UNUSED_AGE_HOURS`. The old variables are not read. |
+| Frequency | `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`. | Not needed. The old variables are not read. |
+| Thresholds | `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, used at shutdown only. | `CLEANER_SPACE_MIN_FREE`, `CLEANER_SPACE_TARGET_FREE`, `CLEANER_SPACE_EMERGENCY_FREE`, plus `CLEANER_INODES_*` variants. The old thresholds are not read. |
 | Dry run | `CLEANER_DRY_RUN`. | Same variable. |
 | Timing | Hard-coded: 5-second poll, 1-second lock wait, 10-day event files. | Every interval and timeout is a variable (`CLEANER_*_INTERVAL_SECONDS`, `CLEANER_*_TIMEOUT_SECONDS`). |
 | Pins | Edit a file and rebuild the image. | `CLEANER_KEEP_IMAGES`, `CLEANER_KEEP_VOLUMES`. |

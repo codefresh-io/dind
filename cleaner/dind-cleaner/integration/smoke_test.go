@@ -10,7 +10,7 @@ import (
 
 func TestHarnessSmoke(t *testing.T) {
 	env := NewEnv(t)
-	off := map[string]string{"CLEANER_ENABLED": "false", "DISABLE_CLEANER_AGENT": "1"}
+	off := cleanerOff
 	pod := env.StartPod(t, PodOptions{Env: off})
 
 	free, total := pod.Disk()

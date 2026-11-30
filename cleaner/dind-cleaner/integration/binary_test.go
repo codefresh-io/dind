@@ -29,7 +29,7 @@ type binaryRun struct {
 // the command, and logs to binaryLogPath followed by an "exit=<code>" line.
 func startBinary(t *testing.T, pod *Pod, env string, podStart int64) *binaryRun {
 	t.Helper()
-	script := fmt.Sprintf(`DISABLE_CLEANER_AGENT= %s dind-cleaner %s --pod-start %d > %s 2>&1; echo "exit=$?" >> %s`,
+	script := fmt.Sprintf(`CLEANER_ENABLED=true %s dind-cleaner %s --pod-start %d > %s 2>&1; echo "exit=$?" >> %s`,
 		env, binaryRunArgs, podStart, binaryLogPath, binaryLogPath)
 	mustHostDocker(t, "exec", "-d", pod.Name, "sh", "-c", script)
 	return &binaryRun{t: t, pod: pod}
@@ -74,7 +74,7 @@ func podStartOf(t *testing.T, pod *Pod) int64 {
 
 func TestBinaryAgainstDaemon(t *testing.T) {
 	env := NewEnv(t)
-	pod := env.StartPod(t, PodOptions{Env: map[string]string{"DISABLE_CLEANER_AGENT": "1"}})
+	pod := env.StartPod(t, PodOptions{Env: cleanerOff})
 
 	run := startBinary(t, pod, "CLEANER_CHECK_INTERVAL_SECONDS=1 CLEANER_STATE_WRITE_INTERVAL_SECONDS=2", time.Now().Unix())
 	run.waitLog(`msg="cleaner started"`, func(log string) bool { return strings.Contains(log, `msg="cleaner started"`) })
@@ -117,7 +117,7 @@ func TestBinaryAgainstDaemon(t *testing.T) {
 	}
 
 	start := time.Now()
-	out := pod.Exec("sh", "-c", `DISABLE_CLEANER_AGENT= CLEANER_ENABLED=false dind-cleaner `+binaryRunArgs+` 2>&1; echo "exit=$?"`)
+	out := pod.Exec("sh", "-c", `CLEANER_ENABLED=false dind-cleaner `+binaryRunArgs+` 2>&1; echo "exit=$?"`)
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the disabled cleaner took %s to exit", took)
 	}

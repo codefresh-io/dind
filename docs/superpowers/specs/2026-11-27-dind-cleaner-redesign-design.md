@@ -256,18 +256,7 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 
 Interval and timeout variables carry their unit in the name. All of them are whole seconds and must be at least `1`; any other value falls back to the default with a log line.
 
-**Old variables:**
-
-| Variable | Handling |
-|---|---|
-| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: `minFree = 1 − value`, `targetFree = minFree + 5 points`, `emergencyFree = minFree / 2`. The chart default `0.8` gives the new defaults. The old cleaner compared the value with used over total, so on ext4 the mapped level acts five points earlier than the old threshold did. |
-| `INODES_USAGE_THRESHOLD` | The same, for inodes. |
-| `CLEANER_DRY_RUN` | Same name, kept. Any non-empty value other than `false` or `0` enables it. |
-| `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Today this turns all cleaning off. It still does, unless `CLEANER_ENABLED=true`. |
-| `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT` otherwise | Ignored. |
-| `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD`, `VOLUMES_RETAIN_PERIOD` | Ignored. They are deliberately not mapped to the age limit: the chart's 4-hour default would bring back the slow-build complaint. |
-
-One log line at startup lists every old variable that is set and what was done with it.
+**The old cleaner's variables** are not read: `DISK_USAGE_THRESHOLD`, `INODES_USAGE_THRESHOLD`, `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT`, `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD` and `VOLUMES_RETAIN_PERIOD`. The cleaner neither maps them to the new variables nor mentions them in its log. The image is released only together with the chart, which sets the new variables in its default values and documents the change for customers who had set the old ones. `CLEANER_DRY_RUN` keeps its name; any non-empty value other than `false` or `0` enables it.
 
 ### Reporting
 
@@ -281,7 +270,7 @@ Each eviction line carries: kind, ID or name (with tags for images), last-used t
 
 ### Testing
 
-- **Unit tests** carry most of the weight. The eviction decision is a pure function of state, inventory, free space and configuration, tested with tables: ordering across kinds, both tiers and their targets, pins, in-use and this-build protection, the idle rule when nothing is left, age sweep, event mapping, reconciliation, state round trip and corruption, old-variable mapping, level validation, timing-variable parsing, and the `daemon-config` merge.
+- **Unit tests** carry most of the weight. The eviction decision is a pure function of state, inventory, free space and configuration, tested with tables: ordering across kinds, both tiers and their targets, pins, in-use and this-build protection, the idle rule when nothing is left, age sweep, event mapping, reconciliation, state round trip and corruption, level validation, timing-variable parsing, and the `daemon-config` merge.
 - **Integration tests** run the built dind image, privileged, with a small size-limited data root, and check:
   1. filling the volume with images and pulling more evicts the least recently used and keeps the recently used;
   2. starting on a full volume restores space without delaying `dockerd`;
@@ -316,7 +305,7 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 
 ## Follow-ups
 
-- **venona chart:** replace the obsolete variables in `runtime.dind.env` with the new ones and document them.
+- **venona chart:** replace the obsolete variables in `runtime.dind.env` with the new ones, all three levels of each resource among them, and document the change for customers who set the old ones. The image is not released without this: the cleaner does not read the old variables.
 - **Stage 2:** metrics and traces behind the reporting interface, including replacements for the removed metrics and the time spent below the emergency level; a CI job that runs the integration tests automatically; and a `golangci-lint` step in the unit-test workflow (the configuration and `make lint` exist and pass locally; only the workflow step is missing). That time below the emergency level is the number to watch for a build that fills the volume itself: tier 1 never touches what the build used, so such a build falls to the emergency level before anything of its own goes, and then runs between that level and the tier-2 target (10 to 15% free with the defaults) for the rest of its life.
 - **Rootless branch:** port once this lands. The design assumes nothing that needs root; the data root comes from `DOCKERD_DATA_ROOT`.
 - **Possible later:** a size budget for `local`; headroom learned from past builds.
@@ -376,3 +365,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: the README and this document say that the backstop replaces Docker's default rule for cache mounts, local sources and git checkouts unused for 48 hours. The behaviour is unchanged; the pull-request review asked for it to be stated. Decided by the user.
 - 2026-12-01: the state file's temporary file has a fixed name. The pull-request review found that each write used a new random name, so a cleaner killed between creating the file and renaming it left a file on the persistent volume that nothing removed. Writes are serialized, so one name is enough, and the next write replaces a leftover. Decided by the user.
 - 2026-12-01: the linter runs locally, not yet in CI. The pull-request review asked for a `golangci-lint` step in the unit-test workflow. The module now has a `.golangci.yml` (the default linters plus `revive`, `gocritic`, `unparam` and `predeclared`) and `make lint`, and passes them; the workflow step is left to the CI work and listed under Follow-ups. Decided by the user.
+- 2026-12-01: the cleaner does not read the old cleaner's variables. As approved, `DISK_USAGE_THRESHOLD` and `INODES_USAGE_THRESHOLD` were mapped to levels, `DISABLE_CLEANER_AGENT` without `CLEAN_DOCKER` turned the cleaner off, the others were ignored, and one log line reported all of them. The image is only ever released with the chart, which sets the new variables by default and documents the change, so that handling could never apply; and once the chart stops setting `CLEAN_DOCKER`, the off switch would have turned the whole cleaner off for someone who had only disabled the old mid-run agent. All of it is removed, with no log line. An unrecognized `CLEANER_ENABLED` value leaves the cleaner on. Decided by the user, variable by variable.

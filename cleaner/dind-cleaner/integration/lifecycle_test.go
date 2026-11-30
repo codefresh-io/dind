@@ -132,7 +132,7 @@ func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 
 func TestScenarioDisabled(t *testing.T) {
 	env := NewEnv(t)
-	for _, podEnv := range []map[string]string{{"CLEANER_ENABLED": "false"}, {"DISABLE_CLEANER_AGENT": "1"}} {
+	for _, podEnv := range []map[string]string{cleanerOff} {
 		pod := env.StartPod(t, PodOptions{Env: podEnv})
 		Eventually(t, lifecycleWait, "the disabled cleaner to exit", func() bool {
 			return strings.Contains(pod.Logs(), `msg="cleaner is disabled"`) && !isCleanerRunning(pod)

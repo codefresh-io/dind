@@ -49,10 +49,6 @@ func TestLoadDefaults(t *testing.T) {
 
 func pct(percent float64) Level { return Level{Percent: percent} }
 
-func levels(minFree, target, emergency float64) Levels {
-	return Levels{Min: pct(minFree), Target: pct(target), Emergency: pct(emergency)}
-}
-
 func TestLoadTimings(t *testing.T) {
 	fields := []struct {
 		variable string
@@ -166,43 +162,6 @@ func TestLoadLevels(t *testing.T) {
 			wantSpace:  DefaultLevels(),
 			wantInodes: DefaultLevels(), wantNotes: 1, noteNames: "CLEANER_INODES_MIN_FREE",
 		},
-		{
-			name:      "old threshold 0.8",
-			env:       map[string]string{"DISK_USAGE_THRESHOLD": "0.8"},
-			wantSpace: levels(20, 25, 10),
-			wantNotes: 1,
-		},
-		{
-			name:      "old threshold 0.9",
-			env:       map[string]string{"DISK_USAGE_THRESHOLD": "0.9"},
-			wantSpace: levels(10, 15, 5),
-			wantNotes: 1,
-		},
-		{
-			name: "the three levels win over the old threshold",
-			env: map[string]string{
-				"DISK_USAGE_THRESHOLD":   "0.9",
-				"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_TARGET_FREE": "30%", "CLEANER_SPACE_EMERGENCY_FREE": "5%",
-			},
-			wantSpace: levels(15, 30, 5),
-			wantNotes: 1,
-		},
-		{
-			name:      "an incomplete set of levels does not fall back to the old threshold",
-			env:       map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"},
-			wantSpace: DefaultLevels(),
-			wantNotes: 2,
-		},
-		{name: "old threshold 1.5", env: map[string]string{"DISK_USAGE_THRESHOLD": "1.5"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "DISK_USAGE_THRESHOLD"},
-		{name: "old threshold 0", env: map[string]string{"DISK_USAGE_THRESHOLD": "0"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "DISK_USAGE_THRESHOLD"},
-		{name: "old threshold abc", env: map[string]string{"DISK_USAGE_THRESHOLD": "abc"}, wantSpace: DefaultLevels(), wantNotes: 1, noteNames: "DISK_USAGE_THRESHOLD"},
-		{
-			name:       "old inodes threshold",
-			env:        map[string]string{"INODES_USAGE_THRESHOLD": "0.7"},
-			wantSpace:  DefaultLevels(),
-			wantInodes: levels(30, 35, 15),
-			wantNotes:  1,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -222,65 +181,6 @@ func TestLoadLevels(t *testing.T) {
 			}
 			if tt.noteNames != "" && !strings.Contains(notes[0], tt.noteNames) {
 				t.Errorf("note %q does not name %s", notes[0], tt.noteNames)
-			}
-		})
-	}
-}
-
-func TestLoadOldThresholdIgnoredNote(t *testing.T) {
-	_, notes := Load(env(map[string]string{
-		"DISK_USAGE_THRESHOLD":   "0.9",
-		"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_TARGET_FREE": "30%", "CLEANER_SPACE_EMERGENCY_FREE": "5%",
-	}))
-	if len(notes) != 1 || !strings.Contains(notes[0], "DISK_USAGE_THRESHOLD") || !strings.Contains(notes[0], "ignored") {
-		t.Fatalf("Notes = %q, want one saying DISK_USAGE_THRESHOLD was ignored", notes)
-	}
-}
-
-func TestLoadOldThresholdNoteFollowsTheOutcome(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		env  map[string]string
-		want string
-	}{
-		{"used", map[string]string{"DISK_USAGE_THRESHOLD": "0.9"}, "DISK_USAGE_THRESHOLD=0.9 used: min 10%, target 15%, emergency 5%"},
-		{"incomplete new levels", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "30%"}, "DISK_USAGE_THRESHOLD=0.9 not used, the space levels are incomplete and fell back to defaults"},
-		{"invalid new level", map[string]string{"DISK_USAGE_THRESHOLD": "0.9", "CLEANER_SPACE_TARGET_FREE": "abc"}, "DISK_USAGE_THRESHOLD=0.9 not used, CLEANER_SPACE_TARGET_FREE is invalid and the space levels fell back to defaults"},
-		{"inodes", map[string]string{"INODES_USAGE_THRESHOLD": "0.7", "CLEANER_INODES_EMERGENCY_FREE": "5GB"}, "INODES_USAGE_THRESHOLD=0.7 not used, CLEANER_INODES_EMERGENCY_FREE is invalid and the inodes levels fell back to defaults"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, loaded := Load(env(tc.env))
-			notes := strings.Join(loaded, "\n")
-			if !strings.Contains(notes, tc.want) {
-				t.Errorf("notes %q do not contain %q", notes, tc.want)
-			}
-			if strings.Contains(tc.want, "not used") && strings.Contains(notes, "used: ") {
-				t.Errorf("notes %q say the old threshold was used", notes)
-			}
-		})
-	}
-}
-
-func TestLoadDisableCleanerAgentNote(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		env  map[string]string
-		want string
-	}{
-		{"turns the cleaner off", map[string]string{"DISABLE_CLEANER_AGENT": "1"},
-			"DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off as with the old cleaner; CLEANER_ENABLED=true turns it on"},
-		{"CLEAN_DOCKER set", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEAN_DOCKER": "true"},
-			"DISABLE_CLEANER_AGENT ignored, CLEAN_DOCKER is set"},
-		{"CLEANER_ENABLED set", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEANER_ENABLED": "true"},
-			"DISABLE_CLEANER_AGENT ignored, CLEANER_ENABLED is set"},
-		{"CLEANER_ENABLED unrecognized", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEANER_ENABLED": "maybe"},
-			"DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, loaded := Load(env(tc.env))
-			notes := strings.Join(loaded, "\n")
-			if !strings.Contains(notes, tc.want) {
-				t.Errorf("notes %q do not contain %q", notes, tc.want)
 			}
 		})
 	}
@@ -318,9 +218,9 @@ func TestLoadEnabled(t *testing.T) {
 	}{
 		{"false", map[string]string{"CLEANER_ENABLED": "false"}, false, 0},
 		{"zero", map[string]string{"CLEANER_ENABLED": "0"}, false, 0},
-		{"old disable flag", map[string]string{"DISABLE_CLEANER_AGENT": "1"}, false, 1},
-		{"old disable flag with CLEAN_DOCKER", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEAN_DOCKER": "true"}, true, 1},
-		{"CLEANER_ENABLED wins over old disable flag", map[string]string{"DISABLE_CLEANER_AGENT": "1", "CLEANER_ENABLED": "true"}, true, 1},
+		{"unset", nil, true, 0},
+		{"true", map[string]string{"CLEANER_ENABLED": " TRUE "}, true, 0},
+		{"one", map[string]string{"CLEANER_ENABLED": "1"}, true, 0},
 		{"unrecognized value", map[string]string{"CLEANER_ENABLED": "maybe"}, true, 1},
 	}
 	for _, tt := range tests {
@@ -402,22 +302,32 @@ func TestLoadNotesImagePatternsThatMatchNothing(t *testing.T) {
 	}
 }
 
-func TestLoadOldVariablesNote(t *testing.T) {
-	_, notes := Load(env(map[string]string{
-		"CLEAN_DOCKER":         "true",
-		"CLEAN_PERIOD_SECONDS": "21600",
-		"IMAGE_RETAIN_PERIOD":  "14400",
-		"DISK_USAGE_THRESHOLD": "0.8",
+func TestLoadDoesNotReadTheOldCleanersVariables(t *testing.T) {
+	want, _ := Load(env(nil))
+	got, notes := Load(env(map[string]string{
+		"DISK_USAGE_THRESHOLD":   "0.9",
+		"INODES_USAGE_THRESHOLD": "0.7",
+		"DISABLE_CLEANER_AGENT":  "1",
+		"CLEAN_DOCKER":           "true",
+		"CLEAN_PERIOD_SECONDS":   "21600",
+		"CLEAN_PERIOD_BUILDS":    "5",
+		"IMAGE_RETAIN_PERIOD":    "14400",
+		"VOLUMES_RETAIN_PERIOD":  "14400",
 	}))
-	if len(notes) != 1 {
-		t.Fatalf("Notes = %q, want exactly one", notes)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Config = %+v, want the defaults %+v", got, want)
 	}
-	for _, want := range []string{
-		"CLEAN_DOCKER", "CLEAN_PERIOD_SECONDS", "IMAGE_RETAIN_PERIOD", "ignored",
-		"DISK_USAGE_THRESHOLD=0.8 used: min 20%, target 25%, emergency 10%",
-	} {
-		if !strings.Contains(notes[0], want) {
-			t.Errorf("note %q does not contain %q", notes[0], want)
-		}
+	if len(notes) != 0 {
+		t.Errorf("notes = %q, want none", notes)
+	}
+}
+
+func TestLoadKeepsTheCleanerOnForAnUnrecognizedEnabledValue(t *testing.T) {
+	got, notes := Load(env(map[string]string{"CLEANER_ENABLED": "maybe", "DISABLE_CLEANER_AGENT": "1"}))
+	if !got.IsEnabled {
+		t.Error("IsEnabled = false, want the default")
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], `CLEANER_ENABLED="maybe"`) {
+		t.Errorf("notes = %q, want one naming the value", notes)
 	}
 }

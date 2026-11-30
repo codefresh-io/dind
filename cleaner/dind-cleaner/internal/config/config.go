@@ -36,12 +36,8 @@ var (
 	wholeNumber     = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 )
 
-var ignoredOldVariables = []string{
-	"CLEAN_DOCKER", "CLEAN_PERIOD_SECONDS", "CLEAN_PERIOD_BUILDS", "IMAGE_RETAIN_PERIOD", "VOLUMES_RETAIN_PERIOD",
-}
-
 // Load reads the configuration from the environment. The notes say which
-// values were not used as given and what was done with the old variables.
+// values were not used as given.
 func Load(getenv func(string) string) (Config, []string) {
 	loader := envLoader{getenv: getenv}
 	config := Config{
@@ -65,29 +61,20 @@ func Load(getenv func(string) string) (Config, []string) {
 	}
 	config.IsEnabled = loader.isEnabled()
 	config.Space = loader.levels(levelVars{
-		resource:     "space",
-		prefix:       "CLEANER_SPACE",
-		oldThreshold: "DISK_USAGE_THRESHOLD",
+		resource: "space",
+		prefix:   "CLEANER_SPACE",
 	})
 	config.Inodes = loader.levels(levelVars{
 		resource:      "inodes",
 		prefix:        "CLEANER_INODES",
-		oldThreshold:  "INODES_USAGE_THRESHOLD",
 		isPercentOnly: true,
 	})
-	if note := loader.oldVariablesNote(config); note != "" {
-		loader.notes = append(loader.notes, note)
-	}
 	return config, loader.notes
 }
 
 type envLoader struct {
 	getenv func(string) string
 	notes  []string
-	// oldThresholds says what was done with DISK_USAGE_THRESHOLD and
-	// INODES_USAGE_THRESHOLD, as decided where the levels are loaded.
-	oldThresholds []string
-	isEnabledSet  bool
 }
 
 func (loader *envLoader) notef(format string, args ...any) {
@@ -95,11 +82,8 @@ func (loader *envLoader) notef(format string, args ...any) {
 }
 
 func (loader *envLoader) levels(vars levelVars) Levels {
-	levels, notes, old := loadLevels(loader.getenv, vars)
+	levels, notes := loadLevels(loader.getenv, vars)
 	loader.notes = append(loader.notes, notes...)
-	if old != "" {
-		loader.oldThresholds = append(loader.oldThresholds, old)
-	}
 	return levels
 }
 
@@ -141,47 +125,11 @@ func (loader *envLoader) isDryRun() bool {
 func (loader *envLoader) isEnabled() bool {
 	value := loader.getenv("CLEANER_ENABLED")
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "false", "0":
-		loader.isEnabledSet = true
-		return false
-	case "true", "1":
-		loader.isEnabledSet = true
+	case "", "true", "1":
 		return true
-	case "":
-	default:
-		loader.notef("CLEANER_ENABLED=%q is not recognized; falling back to the old variables", value)
+	case "false", "0":
+		return false
 	}
-	return loader.getenv("DISABLE_CLEANER_AGENT") == "" || loader.getenv("CLEAN_DOCKER") != ""
-}
-
-func (loader *envLoader) oldVariablesNote(config Config) string {
-	var ignored []string
-	for _, name := range ignoredOldVariables {
-		if loader.getenv(name) != "" {
-			ignored = append(ignored, name)
-		}
-	}
-	var parts []string
-	if len(ignored) > 0 {
-		parts = append(parts, strings.Join(ignored, ", ")+" ignored")
-	}
-	if loader.getenv("DISABLE_CLEANER_AGENT") != "" {
-		parts = append(parts, loader.disableCleanerAgentPart(config.IsEnabled))
-	}
-	parts = append(parts, loader.oldThresholds...)
-	if len(parts) == 0 {
-		return ""
-	}
-	return "old variables set: " + strings.Join(parts, "; ")
-}
-
-func (loader *envLoader) disableCleanerAgentPart(isEnabled bool) string {
-	switch {
-	case loader.isEnabledSet:
-		return "DISABLE_CLEANER_AGENT ignored, CLEANER_ENABLED is set"
-	case isEnabled:
-		return "DISABLE_CLEANER_AGENT ignored, CLEAN_DOCKER is set"
-	default:
-		return "DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off as with the old cleaner; CLEANER_ENABLED=true turns it on"
-	}
+	loader.notef("CLEANER_ENABLED=%q is not recognized; the cleaner stays enabled", value)
+	return true
 }

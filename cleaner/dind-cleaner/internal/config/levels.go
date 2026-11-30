@@ -122,43 +122,16 @@ func parseLevel(value string, isPercentOnly bool) (Level, bool) {
 	return Level{Bytes: size}, true
 }
 
-func roundPercent(percent float64) float64 {
-	return float64(int64(percent*1e4+0.5)) / 1e4
-}
-
-func deriveFromOldThreshold(value string) (Levels, bool) {
-	threshold, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	if err != nil || !(0 < threshold && threshold < 1) {
-		return Levels{}, false
-	}
-	minFree := roundPercent((1 - threshold) * 100)
-	return Levels{
-		Min:       Level{Percent: minFree},
-		Target:    Level{Percent: roundPercent(minFree + 5)},
-		Emergency: Level{Percent: roundPercent(minFree / 2)},
-	}, true
-}
-
 type levelVars struct {
 	resource      string
 	prefix        string
-	oldThreshold  string
 	isPercentOnly bool
 }
 
-// loadLevels returns the levels for one resource, notes about values that
-// were not used, and what was done with the old threshold variable, empty
-// when it is unset. The three variables are set together or not at all. With
-// none of them set the old threshold decides, and without it the defaults.
-func loadLevels(getenv func(string) string, vars levelVars) (Levels, []string, string) {
-	oldValue := getenv(vars.oldThreshold)
-	oldNote := func(outcome string) string {
-		if oldValue == "" {
-			return ""
-		}
-		return fmt.Sprintf("%s=%s %s", vars.oldThreshold, oldValue, outcome)
-	}
-
+// loadLevels returns the levels for one resource and notes about values that
+// were not used. The three variables are set together or not at all; with
+// none of them set the defaults apply.
+func loadLevels(getenv func(string) string, vars levelVars) (Levels, []string) {
 	var parsed []Level
 	var set, unset []string
 	for _, name := range []string{vars.prefix + "_MIN_FREE", vars.prefix + "_TARGET_FREE", vars.prefix + "_EMERGENCY_FREE"} {
@@ -174,28 +147,19 @@ func loadLevels(getenv func(string) string, vars levelVars) (Levels, []string, s
 				want = "a percentage between 0% and 100%"
 			}
 			note := fmt.Sprintf("%s=%q is not %s; using default %s levels", name, getenv(name), want, vars.resource)
-			return DefaultLevels(), []string{note}, oldNote(fmt.Sprintf(
-				"not used, %s is invalid and the %s levels fell back to defaults", name, vars.resource))
+			return DefaultLevels(), []string{note}
 		}
 		set = append(set, name)
 		parsed = append(parsed, level)
 	}
 
 	switch {
-	case len(unset) == 0:
-		levels := Levels{Min: parsed[0], Target: parsed[1], Emergency: parsed[2]}
-		return levels, nil, oldNote(fmt.Sprintf("ignored, the %s levels are set", vars.resource))
-	case len(set) > 0:
+	case len(set) == 0:
+		return DefaultLevels(), nil
+	case len(unset) > 0:
 		note := fmt.Sprintf("%s set without %s; set all three %s levels or none; using default %s levels",
 			strings.Join(set, ", "), strings.Join(unset, ", "), vars.resource, vars.resource)
-		return DefaultLevels(), []string{note}, oldNote(fmt.Sprintf(
-			"not used, the %s levels are incomplete and fell back to defaults", vars.resource))
-	case oldValue == "":
-		return DefaultLevels(), nil, ""
+		return DefaultLevels(), []string{note}
 	}
-	levels, ok := deriveFromOldThreshold(oldValue)
-	if !ok {
-		return DefaultLevels(), nil, oldNote("ignored, it is not strictly between 0 and 1")
-	}
-	return levels, nil, oldNote(fmt.Sprintf("used: min %s, target %s, emergency %s", levels.Min, levels.Target, levels.Emergency))
+	return Levels{Min: parsed[0], Target: parsed[1], Emergency: parsed[2]}, nil
 }

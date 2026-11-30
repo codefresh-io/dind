@@ -155,9 +155,9 @@ All variables are optional. Set them through the chart's `runtime.dind.env`.
 
 A size needs a unit, such as `5GB` (5 × 2^30 bytes), `512m` or `4096b`. A bare number such as `20` is invalid, so a forgotten percent sign falls back to the defaults with a log line instead of being read as bytes. A percentage must be greater than 0 and less than 100.
 
-Set the three levels of a resource (space or inodes) together or not at all. All three fall back to the defaults, with a log line, when only one or two of them are set, when one cannot be read, or when they do not satisfy `0 < emergency < min < target < total`. Levels derived from `DISK_USAGE_THRESHOLD` are not used in these cases.
+Set the three levels of a resource (space or inodes) together or not at all. All three fall back to the defaults, with a log line, when only one or two of them are set, when one cannot be read, or when they do not satisfy `0 < emergency < min < target < total`.
 
-`CLEANER_ENABLED` accepts `true`, `1`, `false` and `0`, ignoring case and surrounding spaces. Any other non-empty value is logged and the old variables decide (see below). `CLEANER_DRY_RUN` ignores case and surrounding spaces, and is on for any non-empty value other than `false` or `0`.
+`CLEANER_ENABLED` accepts `true`, `1`, `false` and `0`, ignoring case and surrounding spaces. Any other non-empty value is logged and the cleaner stays enabled. `CLEANER_DRY_RUN` ignores case and surrounding spaces, and is on for any non-empty value other than `false` or `0`.
 
 ### Timing
 
@@ -174,19 +174,6 @@ No interval or timeout is hard-coded. All of them are whole seconds and must be 
 | `CLEANER_RESTART_INTERVAL_SECONDS` | `10` | The wait before `run.sh` restarts a cleaner that exited. |
 | `CLEANER_DOCKER_TIMEOUT_SECONDS` | `60` | The limit for a single Docker API call. |
 | `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` | `20` | The budget for the shutdown routine. Keep it at or below about 24 with a 30-second grace period. |
-
-### Old variables
-
-| Variable | Handling |
-|---|---|
-| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: min free = 1 − value, target free = min free + 5 points, emergency free = min free / 2. The chart default `0.8` gives the new defaults. It must be strictly between 0 and 1. The old cleaner compared the value with used over total; the new levels count available space, so on ext4 the same value acts five points earlier (see [Levels](#levels)). |
-| `INODES_USAGE_THRESHOLD` | The same, for inodes. |
-| `CLEANER_DRY_RUN` | Same name, kept. |
-| `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Turns the cleaner off, as before, unless `CLEANER_ENABLED` is set to `true`. |
-| `CLEAN_DOCKER`, `DISABLE_CLEANER_AGENT` otherwise | Ignored. |
-| `CLEAN_PERIOD_SECONDS`, `CLEAN_PERIOD_BUILDS`, `IMAGE_RETAIN_PERIOD`, `VOLUMES_RETAIN_PERIOD` | Ignored. They are not mapped to the age limit, because the old 4-hour default would bring back the loss of cache that the cleaner avoids. |
-
-At startup one log line lists every old variable that is set and what was done with it.
 
 ## Pins
 

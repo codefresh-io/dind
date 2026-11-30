@@ -372,7 +372,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 	first.MustDocker("volume", "create", "work")
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{Env: map[string]string{"DISABLE_CLEANER_AGENT": "1"}})
+	second := env.StartPod(t, PodOptions{Env: cleanerOff})
 	saveLogsOnFailure(t, second)
 	longAgo := time.Now().Add(-1000 * time.Hour).UTC()
 	state := struct {

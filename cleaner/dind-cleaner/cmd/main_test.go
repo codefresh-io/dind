@@ -129,7 +129,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 		t.Errorf("dry-run stdout must mention the customer's GC rules without showing them:\n%s", stdout.String())
 	}
 
-	for name, value := range map[string]string{"CLEANER_ENABLED": "false", "DISABLE_CLEANER_AGENT": "1"} {
+	for name, value := range map[string]string{"CLEANER_ENABLED": "false"} {
 		out := filepath.Join(dir, "disabled-out.json")
 		stdout.Reset()
 		if code := dispatch(daemonConfig(plain, out), envOf(map[string]string{name: value}), &stdout); code != 0 {
