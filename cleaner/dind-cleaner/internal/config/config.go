@@ -10,13 +10,25 @@ import (
 )
 
 type Config struct {
-	Enabled, DryRun         bool
-	Space, Inodes           Levels
-	KeepImages, KeepVolumes Patterns
-	MaxUnusedAge            time.Duration
-	CheckInterval, IdleRecheckInterval, WakeRecheckInterval, AgeSweepInterval, StateWriteInterval,
-	EventsRetryInterval, DockerTimeout, ShutdownTimeout time.Duration
-	Notes []string
+	Enabled bool
+	DryRun  bool
+
+	Space  Levels
+	Inodes Levels
+
+	KeepImages  Patterns
+	KeepVolumes Patterns
+
+	MaxUnusedAge time.Duration
+
+	CheckInterval       time.Duration
+	IdleRecheckInterval time.Duration
+	WakeRecheckInterval time.Duration
+	AgeSweepInterval    time.Duration
+	StateWriteInterval  time.Duration
+	EventsRetryInterval time.Duration
+	DockerTimeout       time.Duration
+	ShutdownTimeout     time.Duration
 }
 
 var (
@@ -28,7 +40,9 @@ var ignoredOldVariables = []string{
 	"CLEAN_DOCKER", "CLEAN_PERIOD_SECONDS", "CLEAN_PERIOD_BUILDS", "IMAGE_RETAIN_PERIOD", "VOLUMES_RETAIN_PERIOD",
 }
 
-func Load(getenv func(string) string) Config {
+// Load reads the configuration from the environment. The notes say which
+// values were not used as given and what was done with the old variables.
+func Load(getenv func(string) string) (Config, []string) {
 	l := loader{getenv: getenv}
 	c := Config{
 		DryRun:              l.dryRun(),
@@ -50,13 +64,21 @@ func Load(getenv func(string) string) Config {
 		}
 	}
 	c.Enabled = l.enabled()
-	c.Space = l.levels(levelVars{"space", "CLEANER_SPACE", "DISK_USAGE_THRESHOLD", false})
-	c.Inodes = l.levels(levelVars{"inodes", "CLEANER_INODES", "INODES_USAGE_THRESHOLD", true})
+	c.Space = l.levels(levelVars{
+		resource:     "space",
+		prefix:       "CLEANER_SPACE",
+		oldThreshold: "DISK_USAGE_THRESHOLD",
+	})
+	c.Inodes = l.levels(levelVars{
+		resource:     "inodes",
+		prefix:       "CLEANER_INODES",
+		oldThreshold: "INODES_USAGE_THRESHOLD",
+		percentOnly:  true,
+	})
 	if note := l.oldVariablesNote(c); note != "" {
 		l.notes = append(l.notes, note)
 	}
-	c.Notes = l.notes
-	return c
+	return c, l.notes
 }
 
 type loader struct {

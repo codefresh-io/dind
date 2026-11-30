@@ -6,8 +6,10 @@ import (
 )
 
 type Pressure struct {
-	BelowMin, BelowEmergency      bool
-	MetTarget, MetEmergencyTarget bool
+	BelowMin           bool
+	BelowEmergency     bool
+	MetTarget          bool
+	MetEmergencyTarget bool
 	// PruneBytes and EmergencyPruneBytes are what a build-cache prune is to
 	// free on the way to the normal and to the emergency target, 0 once that
 	// target is met. They are the bytes missing to the target or, when only

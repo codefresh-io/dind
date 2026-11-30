@@ -72,7 +72,8 @@ func TestDaemonConfigCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, _ := config.Load(noEnv).Resolve(s.TotalBytes, s.TotalInodes)
+	cfg, _ := config.Load(noEnv)
+	th, _ := cfg.Resolve(s.TotalBytes, s.TotalInodes)
 	if len(got.Builder.GC.Policy) == 0 {
 		t.Fatalf("builder.gc.policy is empty:\n%s", data)
 	}

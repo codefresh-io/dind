@@ -6,9 +6,11 @@ import (
 )
 
 type Stat struct {
-	TotalBytes, FreeBytes   int64
-	ReservedBytes           int64
-	TotalInodes, FreeInodes int64
+	TotalBytes    int64
+	FreeBytes     int64
+	ReservedBytes int64
+	TotalInodes   int64
+	FreeInodes    int64
 }
 
 // assumedReserveDivisor gives ext4's default root reserve, 5% of the size.

@@ -85,8 +85,8 @@ func dataRootFlag(fs *flag.FlagSet, getenv func(string) string) *string {
 	return fs.String("data-root", def, "Docker data root")
 }
 
-func logConfigNotes(logger *slog.Logger, cfg config.Config) {
-	for _, note := range cfg.Notes {
+func logNotes(logger *slog.Logger, notes []string) {
+	for _, note := range notes {
 		logger.Info(note)
 	}
 }
@@ -104,8 +104,8 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 		return 2
 	}
 
-	cfg := config.Load(getenv)
-	logConfigNotes(logger, cfg)
+	cfg, notes := config.Load(getenv)
+	logNotes(logger, notes)
 	if !cfg.Enabled {
 		logger.Info("cleaner is disabled; no effective daemon.json written")
 		return 0
@@ -116,9 +116,7 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 		return 1
 	}
 	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
-	for _, note := range notes {
-		logger.Info(note)
-	}
+	logNotes(logger, notes)
 	in, err := os.ReadFile(*input)
 	if err != nil {
 		logger.Error("cannot read daemon.json", "error", err)
@@ -172,8 +170,8 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		*statDir = filepath.Join(*dataRoot, "dind-volume")
 	}
 
-	cfg := config.Load(getenv)
-	logConfigNotes(logger, cfg)
+	cfg, notes := config.Load(getenv)
+	logNotes(logger, notes)
 	if !cfg.Enabled {
 		logger.Info("cleaner is disabled")
 		return 0
@@ -191,9 +189,7 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		return 1
 	}
 	th, notes := cfg.Resolve(s.TotalBytes, s.TotalInodes)
-	for _, note := range notes {
-		logger.Info(note)
-	}
+	logNotes(logger, notes)
 	statePath := filepath.Join(*statDir, "cleaner", "state.json")
 	log, meta, err := usage.Load(statePath, time.Now())
 	if err != nil {

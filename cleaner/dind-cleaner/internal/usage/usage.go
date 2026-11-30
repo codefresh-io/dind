@@ -26,7 +26,8 @@ type Log struct {
 }
 
 type View struct {
-	Images, Volumes map[string]time.Time
+	Images  map[string]time.Time
+	Volumes map[string]time.Time
 }
 
 type Meta struct {

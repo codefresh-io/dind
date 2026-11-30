@@ -48,21 +48,26 @@ func (r Reason) Tier() Tier {
 }
 
 type StartSummary struct {
-	Disk                               disk.Stat
-	Levels                             config.Thresholds
-	Images, Volumes, BuildCacheRecords int
-	BuildCacheBytes                    int64
-	StateFound                         bool
-	StateAge                           time.Duration
+	Disk              disk.Stat
+	Levels            config.Thresholds
+	Images            int
+	Volumes           int
+	BuildCacheRecords int
+	BuildCacheBytes   int64
+	StateFound        bool
+	StateAge          time.Duration
 }
 
 type Eviction struct {
-	Kind, ID                          string
-	Tags                              []string
-	LastUsed                          time.Time
-	Reason                            Reason
-	FreedBytes, FreeBefore, FreeAfter int64
-	DryRun                            bool
+	Kind       string
+	ID         string
+	Tags       []string
+	LastUsed   time.Time
+	Reason     Reason
+	FreedBytes int64
+	FreeBefore int64
+	FreeAfter  int64
+	DryRun     bool
 }
 
 type NothingLeft struct {
@@ -76,9 +81,10 @@ type Totals struct {
 }
 
 type EndSummary struct {
-	Tiers                                  map[Tier]Totals
-	ContainersRemoved, ExportImagesRemoved int
-	FreeBytes                              int64
+	Tiers               map[Tier]Totals
+	ContainersRemoved   int
+	ExportImagesRemoved int
+	FreeBytes           int64
 }
 
 type Reporter interface {

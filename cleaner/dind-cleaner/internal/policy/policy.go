@@ -62,7 +62,14 @@ func (c Candidate) Key() Key {
 	return key
 }
 
-type Counts struct{ ImagesInUse, VolumesInUse, BuildCacheInUse, Containers, Pinned, ThisBuild int }
+type Counts struct {
+	ImagesInUse     int
+	VolumesInUse    int
+	BuildCacheInUse int
+	Containers      int
+	Pinned          int
+	ThisBuild       int
+}
 
 type item struct {
 	cand    Candidate

@@ -33,10 +33,11 @@ type PruneOptions struct {
 }
 
 type Event struct {
-	Type, Action string
-	ID           string
-	Image        string
-	Time         time.Time
+	Type   string
+	Action string
+	ID     string
+	Image  string
+	Time   time.Time
 }
 
 type Client struct {

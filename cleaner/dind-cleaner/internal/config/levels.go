@@ -14,13 +14,21 @@ type Level struct {
 	Bytes   int64
 }
 
-type Levels struct{ Min, Target, Emergency Level }
+type Levels struct {
+	Min       Level
+	Target    Level
+	Emergency Level
+}
 
 func DefaultLevels() Levels {
 	return Levels{Min: Level{Percent: 20}, Target: Level{Percent: 25}, Emergency: Level{Percent: 10}}
 }
 
-type Triple struct{ Min, Target, Emergency int64 }
+type Triple struct {
+	Min       int64
+	Target    int64
+	Emergency int64
+}
 
 type Thresholds struct {
 	Space        Triple
@@ -117,11 +125,11 @@ func deriveFromOldThreshold(value string) (Levels, bool) {
 	if err != nil || !(0 < v && v < 1) {
 		return Levels{}, false
 	}
-	min := roundPercent((1 - v) * 100)
+	minFree := roundPercent((1 - v) * 100)
 	return Levels{
-		Min:       Level{Percent: min},
-		Target:    Level{Percent: roundPercent(min + 5)},
-		Emergency: Level{Percent: roundPercent(min / 2)},
+		Min:       Level{Percent: minFree},
+		Target:    Level{Percent: roundPercent(minFree + 5)},
+		Emergency: Level{Percent: roundPercent(minFree / 2)},
 	}, true
 }
 

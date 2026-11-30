@@ -27,10 +27,11 @@ type CacheRecord struct {
 }
 
 type Container struct {
-	ID, ImageID string
-	State       string
-	Created     time.Time
-	Volumes     []string
+	ID      string
+	ImageID string
+	State   string
+	Created time.Time
+	Volumes []string
 }
 
 type Snapshot struct {

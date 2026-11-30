@@ -12,7 +12,7 @@ func env(m map[string]string) func(string) string {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	c := Load(env(nil))
+	c, notes := Load(env(nil))
 	if !c.Enabled {
 		t.Error("Enabled = false")
 	}
@@ -28,8 +28,8 @@ func TestLoadDefaults(t *testing.T) {
 	if len(c.KeepImages) != 0 || len(c.KeepVolumes) != 0 {
 		t.Errorf("keep patterns = %q / %q", c.KeepImages, c.KeepVolumes)
 	}
-	if len(c.Notes) != 0 {
-		t.Errorf("Notes = %q", c.Notes)
+	if len(notes) != 0 {
+		t.Errorf("Notes = %q", notes)
 	}
 	durations := map[string][2]time.Duration{
 		"CheckInterval":       {c.CheckInterval, time.Second},
@@ -70,22 +70,22 @@ func TestLoadTimings(t *testing.T) {
 	}
 	for _, f := range fields {
 		t.Run(f.variable+"=5", func(t *testing.T) {
-			c := Load(env(map[string]string{f.variable: "5"}))
+			c, notes := Load(env(map[string]string{f.variable: "5"}))
 			if got := f.get(c); got != 5*time.Second {
 				t.Errorf("got %v, want 5s", got)
 			}
-			if len(c.Notes) != 0 {
-				t.Errorf("Notes = %q", c.Notes)
+			if len(notes) != 0 {
+				t.Errorf("Notes = %q", notes)
 			}
 		})
 		for _, bad := range []string{"0", "-1", "1.5", "abc", "99999999999999999999"} {
 			t.Run(f.variable+"="+bad, func(t *testing.T) {
-				c := Load(env(map[string]string{f.variable: bad}))
+				c, notes := Load(env(map[string]string{f.variable: bad}))
 				if got := f.get(c); got != f.def {
 					t.Errorf("got %v, want default %v", got, f.def)
 				}
-				if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], f.variable) {
-					t.Errorf("Notes = %q, want one naming %s", c.Notes, f.variable)
+				if len(notes) != 1 || !strings.Contains(notes[0], f.variable) {
+					t.Errorf("Notes = %q, want one naming %s", notes, f.variable)
 				}
 			})
 		}
@@ -206,7 +206,7 @@ func TestLoadLevels(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := Load(env(tt.env))
+			c, notes := Load(env(tt.env))
 			wantInodes := tt.wantInodes
 			if wantInodes == (Levels{}) {
 				wantInodes = DefaultLevels()
@@ -217,23 +217,23 @@ func TestLoadLevels(t *testing.T) {
 			if c.Inodes != wantInodes {
 				t.Errorf("Inodes = %+v, want %+v", c.Inodes, wantInodes)
 			}
-			if len(c.Notes) != tt.wantNotes {
-				t.Fatalf("Notes = %q, want %d", c.Notes, tt.wantNotes)
+			if len(notes) != tt.wantNotes {
+				t.Fatalf("Notes = %q, want %d", notes, tt.wantNotes)
 			}
-			if tt.noteNames != "" && !strings.Contains(c.Notes[0], tt.noteNames) {
-				t.Errorf("note %q does not name %s", c.Notes[0], tt.noteNames)
+			if tt.noteNames != "" && !strings.Contains(notes[0], tt.noteNames) {
+				t.Errorf("note %q does not name %s", notes[0], tt.noteNames)
 			}
 		})
 	}
 }
 
 func TestLoadOldThresholdIgnoredNote(t *testing.T) {
-	c := Load(env(map[string]string{
+	_, notes := Load(env(map[string]string{
 		"DISK_USAGE_THRESHOLD":   "0.9",
 		"CLEANER_SPACE_MIN_FREE": "15%", "CLEANER_SPACE_TARGET_FREE": "30%", "CLEANER_SPACE_EMERGENCY_FREE": "5%",
 	}))
-	if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "DISK_USAGE_THRESHOLD") || !strings.Contains(c.Notes[0], "ignored") {
-		t.Fatalf("Notes = %q, want one saying DISK_USAGE_THRESHOLD was ignored", c.Notes)
+	if len(notes) != 1 || !strings.Contains(notes[0], "DISK_USAGE_THRESHOLD") || !strings.Contains(notes[0], "ignored") {
+		t.Fatalf("Notes = %q, want one saying DISK_USAGE_THRESHOLD was ignored", notes)
 	}
 }
 
@@ -249,7 +249,8 @@ func TestLoadOldThresholdNoteFollowsTheOutcome(t *testing.T) {
 		{"inodes", map[string]string{"INODES_USAGE_THRESHOLD": "0.7", "CLEANER_INODES_EMERGENCY_FREE": "5GB"}, "INODES_USAGE_THRESHOLD=0.7 not used, CLEANER_INODES_EMERGENCY_FREE is invalid and the inodes levels fell back to defaults"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notes := strings.Join(Load(env(tc.env)).Notes, "\n")
+			_, loaded := Load(env(tc.env))
+			notes := strings.Join(loaded, "\n")
 			if !strings.Contains(notes, tc.want) {
 				t.Errorf("notes %q do not contain %q", notes, tc.want)
 			}
@@ -276,7 +277,8 @@ func TestLoadDisableCleanerAgentNote(t *testing.T) {
 			"DISABLE_CLEANER_AGENT is set and CLEAN_DOCKER is not, so the cleaner is off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notes := strings.Join(Load(env(tc.env)).Notes, "\n")
+			_, loaded := Load(env(tc.env))
+			notes := strings.Join(loaded, "\n")
 			if !strings.Contains(notes, tc.want) {
 				t.Errorf("notes %q do not contain %q", notes, tc.want)
 			}
@@ -291,17 +293,17 @@ func TestLoadDryRun(t *testing.T) {
 	}
 	for value, want := range values {
 		t.Run("value="+value, func(t *testing.T) {
-			c := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
+			c, notes := Load(env(map[string]string{"CLEANER_DRY_RUN": value}))
 			if c.DryRun != want {
 				t.Errorf("DryRun = %v, want %v", c.DryRun, want)
 			}
-			if len(c.Notes) != 0 {
-				t.Errorf("Notes = %q", c.Notes)
+			if len(notes) != 0 {
+				t.Errorf("Notes = %q", notes)
 			}
 		})
 	}
 	t.Run("unset", func(t *testing.T) {
-		if Load(env(nil)).DryRun {
+		if c, _ := Load(env(nil)); c.DryRun {
 			t.Error("DryRun = true")
 		}
 	})
@@ -323,19 +325,19 @@ func TestLoadEnabled(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := Load(env(tt.env))
+			c, notes := Load(env(tt.env))
 			if c.Enabled != tt.want {
 				t.Errorf("Enabled = %v, want %v", c.Enabled, tt.want)
 			}
-			if len(c.Notes) != tt.wantNotes {
-				t.Errorf("Notes = %q, want %d", c.Notes, tt.wantNotes)
+			if len(notes) != tt.wantNotes {
+				t.Errorf("Notes = %q, want %d", notes, tt.wantNotes)
 			}
 		})
 	}
 	t.Run("unrecognized value names the variable", func(t *testing.T) {
-		c := Load(env(map[string]string{"CLEANER_ENABLED": "maybe"}))
-		if !strings.Contains(c.Notes[0], "CLEANER_ENABLED") {
-			t.Errorf("note %q does not name CLEANER_ENABLED", c.Notes[0])
+		_, notes := Load(env(map[string]string{"CLEANER_ENABLED": "maybe"}))
+		if !strings.Contains(notes[0], "CLEANER_ENABLED") {
+			t.Errorf("note %q does not name CLEANER_ENABLED", notes[0])
 		}
 	})
 }
@@ -355,22 +357,22 @@ func TestLoadMaxUnusedAge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := Load(env(tt.env))
+			c, notes := Load(env(tt.env))
 			if c.MaxUnusedAge != tt.want {
 				t.Errorf("MaxUnusedAge = %v, want %v", c.MaxUnusedAge, tt.want)
 			}
-			if len(c.Notes) != tt.wantNotes {
-				t.Fatalf("Notes = %q, want %d", c.Notes, tt.wantNotes)
+			if len(notes) != tt.wantNotes {
+				t.Fatalf("Notes = %q, want %d", notes, tt.wantNotes)
 			}
-			if tt.wantNotes == 1 && !strings.Contains(c.Notes[0], "CLEANER_MAX_UNUSED_AGE_HOURS") {
-				t.Errorf("note %q does not name the variable", c.Notes[0])
+			if tt.wantNotes == 1 && !strings.Contains(notes[0], "CLEANER_MAX_UNUSED_AGE_HOURS") {
+				t.Errorf("note %q does not name the variable", notes[0])
 			}
 		})
 	}
 }
 
 func TestLoadKeepPatterns(t *testing.T) {
-	c := Load(env(map[string]string{
+	c, _ := Load(env(map[string]string{
 		"CLEANER_KEEP_IMAGES":  " alpine:* , ,quay.io/codefresh/* ",
 		"CLEANER_KEEP_VOLUMES": "data-*",
 	}))
@@ -383,39 +385,39 @@ func TestLoadKeepPatterns(t *testing.T) {
 }
 
 func TestLoadNotesImagePatternsThatMatchNothing(t *testing.T) {
-	c := Load(env(map[string]string{
+	c, notes := Load(env(map[string]string{
 		"CLEANER_KEEP_IMAGES":  "codefresh/fs-ops,alpine:*,registry:5000/app",
 		"CLEANER_KEEP_VOLUMES": "data",
 	}))
 	if want := (Patterns{"codefresh/fs-ops", "alpine:*", "registry:5000/app"}); !reflect.DeepEqual(c.KeepImages, want) {
 		t.Errorf("KeepImages = %q, want %q: the patterns stay as written", c.KeepImages, want)
 	}
-	if len(c.Notes) != 2 {
-		t.Fatalf("Notes = %q, want one for each of the two bare repositories", c.Notes)
+	if len(notes) != 2 {
+		t.Fatalf("Notes = %q, want one for each of the two bare repositories", notes)
 	}
 	for i, pattern := range []string{"codefresh/fs-ops", "registry:5000/app"} {
-		if !strings.Contains(c.Notes[i], `"`+pattern+`"`) || !strings.Contains(c.Notes[i], `"`+pattern+`:*"`) {
-			t.Errorf("note %q does not name %s and what to write", c.Notes[i], pattern)
+		if !strings.Contains(notes[i], `"`+pattern+`"`) || !strings.Contains(notes[i], `"`+pattern+`:*"`) {
+			t.Errorf("note %q does not name %s and what to write", notes[i], pattern)
 		}
 	}
 }
 
 func TestLoadOldVariablesNote(t *testing.T) {
-	c := Load(env(map[string]string{
+	_, notes := Load(env(map[string]string{
 		"CLEAN_DOCKER":         "true",
 		"CLEAN_PERIOD_SECONDS": "21600",
 		"IMAGE_RETAIN_PERIOD":  "14400",
 		"DISK_USAGE_THRESHOLD": "0.8",
 	}))
-	if len(c.Notes) != 1 {
-		t.Fatalf("Notes = %q, want exactly one", c.Notes)
+	if len(notes) != 1 {
+		t.Fatalf("Notes = %q, want exactly one", notes)
 	}
 	for _, want := range []string{
 		"CLEAN_DOCKER", "CLEAN_PERIOD_SECONDS", "IMAGE_RETAIN_PERIOD", "ignored",
 		"DISK_USAGE_THRESHOLD=0.8 used: min 20%, target 25%, emergency 10%",
 	} {
-		if !strings.Contains(c.Notes[0], want) {
-			t.Errorf("note %q does not contain %q", c.Notes[0], want)
+		if !strings.Contains(notes[0], want) {
+			t.Errorf("note %q does not contain %q", notes[0], want)
 		}
 	}
 }
