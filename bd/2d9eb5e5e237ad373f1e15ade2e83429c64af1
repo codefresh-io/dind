@@ -1,0 +1,34 @@
+cleaner/dind-cleaner/internal/config/config.go
+  s_37080b0583cdc5::t_b41a00e6dcbc5e 47-51
+cleaner/dind-cleaner/internal/config/pins.go
+  s_37080b0583cdc5::t_b41a00e6dcbc5e 38-45
+cleaner/dind-cleaner/internal/config/pins_test.go
+  s_37080b0583cdc5::t_b41a00e6dcbc5e 5-23
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_37080b0583cdc5::t_b41a00e6dcbc5e 385-402
+cleaner/README.md
+  s_37080b0583cdc5::t_1c43a1f8e8813e 195
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_37080b0583cdc5::t_aeb7756bc084e2 172,364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bd2d9eb5e5e237ad373f1e15ade2e83429c64af1",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_37080b0583cdc5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "364fb1cf-bdd0-4ce4-a880-fa3571c4bce3",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
