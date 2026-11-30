@@ -45,5 +45,7 @@ COPY --from=node-exporter /usr/bin/node_exporter /bin/
 COPY --from=bbolt /go/bin/bbolt /bin/
 COPY --from=cleaner /usr/local/bin/dind-cleaner /bin/
 WORKDIR /dind
-ADD . /dind
+COPY run.sh ./
+COPY docker ./docker/
+COPY monitor ./monitor/
 ENTRYPOINT ["./run.sh"]

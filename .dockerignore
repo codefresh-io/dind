@@ -2,3 +2,6 @@
 monitor/metrics
 docs/superpowers
 .superpowers
+.git
+.github
+*.md
