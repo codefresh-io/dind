@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
@@ -52,9 +51,8 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 			res.outcome = stopped
 			return res
 		}
-		stat, err := manager.readDisk()
+		stat, err := manager.diskStat()
 		if err != nil {
-			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
 		}
@@ -82,15 +80,13 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 				}
 				tier2 = true
 			}
-			steps := policy.Tier2(in, start, p.EmergencyPruneBytes)
-			if c, ok = first(slices.Concat(steps[:]...), skipped); !ok {
+			if c, ok = first(policy.Tier2(in, start, p.EmergencyPruneBytes), skipped); !ok {
 				res.outcome = exhausted
 				return res
 			}
 			reason = report.Emergency
 		}
 		if err := manager.evict(ctx, c, reason, skipped); err != nil {
-			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
 		}
@@ -134,9 +130,10 @@ func first(cands []policy.Candidate, skipped map[policy.Key]bool) (policy.Candid
 // evict removes c and reports it. Whatever it tries is skipped for the rest
 // of the pass, so an object Docker reports removed but keeps listing cannot
 // make the pass spin. The one exception is a build-cache batch whose prune
-// deleted records. The returned error means free space could not be read.
+// deleted records. The returned error means free space could not be read; it
+// is already logged.
 func (manager *Manager) evict(ctx context.Context, c policy.Candidate, reason report.Reason, skipped map[policy.Key]bool) error {
-	before, err := manager.readDisk()
+	before, err := manager.diskStat()
 	if err != nil {
 		return err
 	}
@@ -169,9 +166,7 @@ func (manager *Manager) evict(ctx context.Context, c policy.Candidate, reason re
 		// such prune deletes a record, so the pass cannot spin on it.
 		delete(skipped, c.Key())
 	}
-	if after, err := manager.readDisk(); err != nil {
-		manager.logger.Error("cannot read free space after eviction", "kind", e.Kind, "id", e.ID, "error", err)
-	} else {
+	if after, err := manager.diskStat(); err == nil {
 		e.FreeAfter = after.FreeBytes
 	}
 	e.FreedBytes = e.FreeAfter - e.FreeBefore

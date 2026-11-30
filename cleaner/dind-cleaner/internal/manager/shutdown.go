@@ -27,10 +27,7 @@ func (manager *Manager) Shutdown(ctx context.Context) {
 		}
 		step(ctx)
 	}
-	stat, err := manager.readDisk()
-	if err != nil {
-		manager.logger.Error("cannot read free space", "error", err)
-	}
+	stat, _ := manager.diskStat()
 	sum.Tiers = maps.Clone(manager.totals)
 	sum.FreeBytes = stat.FreeBytes
 	manager.reporter.Finished(sum)

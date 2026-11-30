@@ -427,7 +427,7 @@ func TestIdleDoesNotLoop(t *testing.T) {
 		t.Fatalf("nothingLeft reported %d times, want 1", len(rec.nothingLeft))
 	}
 	n := rec.nothingLeft[0]
-	if n.Disk.FreeBytes != 150 || n.ImagesInUse != 1 || n.Containers != 1 {
+	if n.Disk.FreeBytes != 150 || n.Counts.ImagesInUse != 1 || n.Counts.Containers != 1 {
 		t.Errorf("nothingLeft[0] = %+v, want free 150, 1 image in use, 1 container", n)
 	}
 }

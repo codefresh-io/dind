@@ -181,15 +181,16 @@ func TestPruneBoundOnCandidates(t *testing.T) {
 	if got, want := batches(Tier1(in, 0)), []int64{0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Tier1 bounds with nothing to free = %v, want %v", got, want)
 	}
-	steps := Tier2(in, now, 120)
-	if got, want := batches(steps[0]), []int64{380}; !reflect.DeepEqual(got, want) {
+	emergency := Tier2(in, now, 120)
+	if got, want := batches(emergency), []int64{380}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Tier2 bounds = %v, want %v", got, want)
 	}
 	if got, want := batches(Expired(in, now, time.Minute)), []int64{0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Expired bounds = %v, want %v", got, want)
 	}
-	if got, want := steps[1], []string{"v1"}; len(got) != 1 || !reflect.DeepEqual(got[0].Volumes, want) {
-		t.Errorf("Tier2 exited containers = %+v, want one with volumes %v", got, want)
+	exited := emergency[len(emergency)-1]
+	if want := []string{"v1"}; exited.Kind != Container || !reflect.DeepEqual(exited.Volumes, want) {
+		t.Errorf("Tier2 ends with %+v, want the exited container with volumes %v", exited, want)
 	}
 }
 
@@ -340,24 +341,20 @@ func TestTier1(t *testing.T) {
 
 func TestTier2(t *testing.T) {
 	now := at(30)
-	empty := []string{}
 	cases := []struct {
 		name  string
 		in    Input
-		want  [3][]string
-		check func(t *testing.T, steps [3][]Candidate)
+		want  []string
+		check func(t *testing.T, q []Candidate)
 	}{
 		{
 			name: "step 1",
 			in: build(pulled("P", at(5)), anon("X", at(8)),
 				rec("r1", at(-40), shared), rec("r2", at(6), internal), rec("r3", at(20))),
-			want: [3][]string{
-				{"build-cache<+5, All>", "image:P", "build-cache<+8, All>", "volume:X", "build-cache<now, All>"},
-				empty, empty,
-			},
-			check: func(t *testing.T, steps [3][]Candidate) {
+			want: []string{"build-cache<+5, All>", "image:P", "build-cache<+8, All>", "volume:X", "build-cache<now, All>"},
+			check: func(t *testing.T, q []Candidate) {
 				for i, want := range []time.Time{at(-40), at(6), at(20)} {
-					c := steps[0][2*i]
+					c := q[2*i]
 					if !c.LastUsed.Equal(want) {
 						t.Errorf("batch %d LastUsed = %v, want %v", i, c.LastUsed, want)
 					}
@@ -368,74 +365,77 @@ func TestTier2(t *testing.T) {
 			name: "step 2",
 			in: build(ctrAt("E1", "x", "exited", at(2)), ctrAt("E2", "x", "exited", at(1)),
 				ctrAt("C", "x", "created", at(-10)), ctrAt("R", "x", "running", at(-20))),
-			want: [3][]string{empty, {"container:E2", "container:E1"}, empty},
-			check: func(t *testing.T, steps [3][]Candidate) {
-				if !steps[1][0].LastUsed.Equal(at(1)) {
-					t.Errorf("container LastUsed = %v, want creation time %v", steps[1][0].LastUsed, at(1))
+			want: []string{"container:E2", "container:E1"},
+			check: func(t *testing.T, q []Candidate) {
+				if !q[0].LastUsed.Equal(at(1)) {
+					t.Errorf("container LastUsed = %v, want creation time %v", q[0].LastUsed, at(1))
 				}
 			},
 		},
 		{
 			name: "step 3",
 			in:   build(img("L", at(5))),
-			want: [3][]string{empty, empty, {"image:L"}},
+			want: []string{"image:L"},
+		},
+		{
+			name: "steps in order of harm, not of last use",
+			in:   build(img("L", at(1)), ctrAt("E", "x", "exited", at(2)), pulled("P", at(20)), rec("r", at(25))),
+			want: []string{"image:P", "build-cache<now, All>", "container:E", "image:L"},
 		},
 		{
 			name: "held image",
 			in:   build(pulled("H", at(5)), ctr("E", "H", "exited")),
-			want: [3][]string{empty, {"container:E"}, empty},
+			want: []string{"container:E"},
 		},
 		{
 			name: "held local image",
 			in:   build(img("H", at(5)), ctr("E", "H", "created")),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "named volume of this build",
 			in:   build(vol("W", at(2))),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "pinned image",
 			in:   build(keepImages("repo/*"), pulled("P", at(5)), image(inventory.Image{ID: "L", Tags: []string{"repo/l:1"}}, at(5))),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "pinned anonymous volume",
 			in:   build(keepVolumes("X"), anon("X", at(8))),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "referenced anonymous volume",
 			in:   build(anon("X", at(8)), ctr("C", "x", "created", "X")),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "before-build image",
 			in:   build(pulled("A", at(-50)), img("B", at(-50))),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "record in use",
 			in:   build(rec("r", at(5), inUse)),
-			want: [3][]string{empty, empty, empty},
+			want: []string{},
 		},
 		{
 			name: "no usage entry counts as this build at now",
 			in:   build(pulled("N", noEntry), rec("r", at(20)), pulled("P", at(10))),
-			want: [3][]string{{"image:P", "build-cache<now, All>", "image:N"}, empty, empty},
+			want: []string{"image:P", "build-cache<now, All>", "image:N"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			steps := Tier2(tc.in, now, 0)
-			for i := range steps {
-				if got := keys(steps[i], now); !reflect.DeepEqual(got, tc.want[i]) {
-					t.Errorf("Tier2[%d] = %v, want %v", i, got, tc.want[i])
-				}
+			q := Tier2(tc.in, now, 0)
+			if got := keys(q, now); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Tier2 = %v, want %v", got, tc.want)
 			}
-			if !t.Failed() && tc.check != nil {
-				tc.check(t, steps)
+			if tc.check != nil {
+				tc.check(t, q)
 			}
 		})
 	}

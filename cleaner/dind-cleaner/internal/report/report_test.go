@@ -9,6 +9,7 @@ import (
 
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
+	"github.com/codefresh-io/dind-cleaner/internal/policy"
 )
 
 func dropTime(groups []string, a slog.Attr) slog.Attr {
@@ -68,7 +69,7 @@ func TestLines(t *testing.T) {
 				Images: 3, Volumes: 2, BuildCacheRecords: 7, BuildCacheBytes: 123, StateFound: true, StateAge: 90 * time.Second})
 		}, "level=INFO msg=\"cleaner started\" free_bytes=400 total_bytes=1000 free_inodes=20 total_inodes=50 min_free_bytes=200 target_free_bytes=250 emergency_free_bytes=100 min_free_inodes=10 target_free_inodes=12 emergency_free_inodes=5 images=3 volumes=2 build_cache_records=7 build_cache_bytes=123 state_found=true state_age_seconds=90\n"},
 		{"nothing left", func(r Reporter) {
-			r.NothingLeft(NothingLeft{Disk: disk.Stat{FreeBytes: 150}, ImagesInUse: 1, VolumesInUse: 2, BuildCacheInUse: 3, Containers: 4, Pinned: 5, ThisBuild: 6})
+			r.NothingLeft(NothingLeft{Disk: disk.Stat{FreeBytes: 150}, Counts: policy.Counts{ImagesInUse: 1, VolumesInUse: 2, BuildCacheInUse: 3, Containers: 4, Pinned: 5, ThisBuild: 6}})
 		}, "level=INFO msg=\"nothing left to evict\" free_bytes=150 images_in_use=1 volumes_in_use=2 build_cache_in_use=3 containers=4 pinned=5 this_build=6\n"},
 		{"finished", func(r Reporter) {
 			r.Finished(EndSummary{Tiers: map[Tier]Totals{TierNormal: {Count: 2, FreedBytes: 300}}, ContainersRemoved: 4, ExportImagesRemoved: 1, FreeBytes: 500})

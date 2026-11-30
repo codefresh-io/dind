@@ -51,7 +51,6 @@ func (manager *Manager) removeLeftovers(ctx context.Context, snap inventory.Snap
 			return
 		}
 		if err := manager.evict(ctx, leftover, report.Leftover, skipped); err != nil {
-			manager.logger.Error("cannot read free space", "error", err)
 			return
 		}
 	}
@@ -85,10 +84,7 @@ func (manager *Manager) reportStart(ctx context.Context, fallback inventory.Snap
 		manager.logger.Error("cannot list Docker objects for the start summary; using the startup listing", "error", err)
 		snap = fallback
 	}
-	stat, err := manager.readDisk()
-	if err != nil {
-		manager.logger.Error("cannot read free space", "error", err)
-	}
+	stat, _ := manager.diskStat()
 	var cacheBytes int64
 	for _, r := range snap.BuildCache {
 		cacheBytes += r.Size

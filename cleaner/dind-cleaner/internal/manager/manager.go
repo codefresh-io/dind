@@ -80,10 +80,19 @@ func New(options Options, deps Deps) *Manager {
 
 func (manager *Manager) Wake() { manager.woken.Store(true) }
 
-func (manager *Manager) Tick(ctx context.Context) {
+// diskStat reads the data root's filesystem. A failure is logged here, so
+// callers only decide how to go on without the figures.
+func (manager *Manager) diskStat() (disk.Stat, error) {
 	stat, err := manager.readDisk()
 	if err != nil {
 		manager.logger.Error("cannot read free space", "error", err)
+	}
+	return stat, err
+}
+
+func (manager *Manager) Tick(ctx context.Context) {
+	stat, err := manager.diskStat()
+	if err != nil {
 		return
 	}
 	defer manager.saveIfDue()
@@ -111,7 +120,7 @@ func (manager *Manager) Tick(ctx context.Context) {
 		manager.idle = false
 	case exhausted:
 		if !manager.idle {
-			manager.reporter.NothingLeft(nothingLeft(res.stat, policy.Protected(res.input)))
+			manager.reporter.NothingLeft(report.NothingLeft{Disk: res.stat, Counts: policy.Protected(res.input)})
 		}
 		manager.idle = true
 		manager.lastPass = manager.now()
@@ -152,16 +161,4 @@ func (manager *Manager) recheckDue(p policy.Pressure) bool {
 	return (p.BelowEmergency && !manager.lastBelowEmergency) ||
 		sinceLastPass >= manager.config.IdleRecheckInterval ||
 		(manager.woken.Load() && sinceLastPass >= manager.config.WakeRecheckInterval)
-}
-
-func nothingLeft(stat disk.Stat, n policy.Counts) report.NothingLeft {
-	return report.NothingLeft{
-		Disk:            stat,
-		ImagesInUse:     n.ImagesInUse,
-		VolumesInUse:    n.VolumesInUse,
-		BuildCacheInUse: n.BuildCacheInUse,
-		Containers:      n.Containers,
-		Pinned:          n.Pinned,
-		ThisBuild:       n.ThisBuild,
-	}
 }

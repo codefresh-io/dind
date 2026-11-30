@@ -226,9 +226,10 @@ func Tier1(in Input, pruneBytes int64) []Candidate {
 	return append(candidates(sorted(anonymous)), collapse(sorted(rest), in.PodStart, batch)...)
 }
 
-// Tier2 returns the three steps of the emergency queue, with its build-cache
-// prunes bounded like Tier1's.
-func Tier2(in Input, now time.Time, pruneBytes int64) [3][]Candidate {
+// Tier2 returns the emergency queue, least harmful first: this build's idle
+// cache that can be recreated, then exited containers, then its images that
+// exist only here. Its build-cache prunes are bounded like Tier1's.
+func Tier2(in Input, now time.Time, pruneBytes int64) []Candidate {
 	s := newState(in)
 	var recreatable, exited, local []item
 	for _, img := range in.Snapshot.Images {
@@ -259,11 +260,11 @@ func Tier2(in Input, now time.Time, pruneBytes int64) [3][]Candidate {
 		}
 	}
 	batch := Candidate{Kind: BuildCache, All: true, MaxUsedBytes: pruneBound(in.Snapshot.BuildCache, pruneBytes)}
-	return [3][]Candidate{
+	return slices.Concat(
 		collapse(sorted(recreatable), now, batch),
 		candidates(sorted(exited)),
 		candidates(sorted(local)),
-	}
+	)
 }
 
 func Expired(in Input, now time.Time, maxAge time.Duration) []Candidate {

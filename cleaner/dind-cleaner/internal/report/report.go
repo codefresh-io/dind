@@ -9,6 +9,7 @@ import (
 
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 	"github.com/codefresh-io/dind-cleaner/internal/disk"
+	"github.com/codefresh-io/dind-cleaner/internal/policy"
 )
 
 type Reason string
@@ -65,8 +66,8 @@ type Eviction struct {
 }
 
 type NothingLeft struct {
-	Disk                                                                      disk.Stat
-	ImagesInUse, VolumesInUse, BuildCacheInUse, Containers, Pinned, ThisBuild int
+	Disk   disk.Stat
+	Counts policy.Counts
 }
 
 type Totals struct {
@@ -139,12 +140,12 @@ func (r *logReporter) Evicted(e Eviction) {
 func (r *logReporter) NothingLeft(n NothingLeft) {
 	r.l.LogAttrs(context.Background(), slog.LevelInfo, "nothing left to evict",
 		slog.Int64("free_bytes", n.Disk.FreeBytes),
-		slog.Int("images_in_use", n.ImagesInUse),
-		slog.Int("volumes_in_use", n.VolumesInUse),
-		slog.Int("build_cache_in_use", n.BuildCacheInUse),
-		slog.Int("containers", n.Containers),
-		slog.Int("pinned", n.Pinned),
-		slog.Int("this_build", n.ThisBuild),
+		slog.Int("images_in_use", n.Counts.ImagesInUse),
+		slog.Int("volumes_in_use", n.Counts.VolumesInUse),
+		slog.Int("build_cache_in_use", n.Counts.BuildCacheInUse),
+		slog.Int("containers", n.Counts.Containers),
+		slog.Int("pinned", n.Counts.Pinned),
+		slog.Int("this_build", n.Counts.ThisBuild),
 	)
 }
 
