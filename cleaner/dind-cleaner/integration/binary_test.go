@@ -58,7 +58,6 @@ func (b *binaryRun) stop() string {
 	return b.log()
 }
 
-// podStartOf returns the pod start time run.sh recorded for p.
 func podStartOf(t *testing.T, p *Pod) int64 {
 	t.Helper()
 	line := p.Exec("tail", "-n", "1", statDir+"/pods")

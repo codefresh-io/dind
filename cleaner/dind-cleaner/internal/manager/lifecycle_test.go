@@ -25,7 +25,6 @@ func startup(t *testing.T, m *Manager, meta usage.Meta) {
 	}
 }
 
-// destructive returns the calls that remove something.
 func destructive(f *fakeDocker) []string {
 	var out []string
 	for _, c := range f.calls {

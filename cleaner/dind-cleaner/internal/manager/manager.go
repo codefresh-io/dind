@@ -28,7 +28,7 @@ type Options struct {
 	Thresholds config.Thresholds
 	PodStart   time.Time
 	StatDir    string // the old cleaner's files live here
-	StatePath  string // <StatDir>/cleaner/state.json
+	StatePath  string
 }
 
 type Manager struct {
