@@ -124,7 +124,12 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 		logger.Error("cannot read daemon.json", "error", err)
 		return 1
 	}
-	out, gc, err := daemonconfig.Generate(in, th, s.TotalBytes, s.ReservedBytes)
+	reserve, isMeasured := s.RootReserve()
+	if !isMeasured {
+		logger.Warn("the data root has no available space, so its root reserve cannot be measured; the BuildKit GC backstop assumes at least 5% of the size",
+			"reserve_bytes", reserve)
+	}
+	out, gc, err := daemonconfig.Generate(in, th, s.TotalBytes, reserve)
 	if err != nil {
 		logger.Error("cannot generate daemon.json", "input", *input, "error", err)
 		return 1

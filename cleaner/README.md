@@ -213,7 +213,7 @@ Otherwise `daemon-config` adds one rule:
 {"builder": {"gc": {"enabled": true, "policy": [{"all": true, "minFreeSpace": "<bytes>", "maxUsedSpace": "<bytes>"}]}}}
 ```
 
-- `minFreeSpace` is half of the emergency free level plus the filesystem's root reserve, in bytes. BuildKit counts the reserve (ext4 keeps 5% for root by default) as free space, while the cleaner measures free space as `df` does. The reserve is the difference between the filesystem's free and available blocks. It is zero on filesystems that keep none.
+- `minFreeSpace` is half of the emergency free level plus the filesystem's root reserve, in bytes. BuildKit counts the reserve (ext4 keeps 5% for root by default) as free space, while the cleaner measures free space as `df` does. The reserve is the difference between the filesystem's free and available blocks. It is zero on filesystems that keep none. A filesystem that was filled into its reserve reports no available blocks, and the difference is then only what is left of the reserve. In that case `daemon-config` assumes the reserve is at least 5% of the size, ext4's default, and logs a warning.
 - `maxUsedSpace` is the filesystem size. It only keeps the rule inert above the `minFreeSpace` level.
 
 With this rule BuildKit removes build cache only if free space, as `df` shows it, falls below half the emergency level. That should happen only if the cleaner is not running or cannot keep up.
