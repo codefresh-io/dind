@@ -54,6 +54,9 @@ type Env struct {
 	network  string
 	registry string
 	disk     string
+	// ownContainer is the container the tests run in, or empty when they run
+	// on the Docker daemon's host.
+	ownContainer string
 
 	mu   sync.Mutex
 	pods []*Pod
@@ -81,6 +84,15 @@ func NewEnv(t *testing.T) *Env {
 		}
 	}
 	mustHostDocker(t, "network", "create", env.network)
+	// From inside a container a port published on the daemon's loopback
+	// address is out of reach, so the container joins the test network and
+	// reaches each pod at its address there.
+	if hostname, err := os.Hostname(); err == nil {
+		if id, err := hostDocker(nil, "container", "inspect", "-f", "{{.Id}}", hostname); err == nil {
+			mustHostDocker(t, "network", "connect", env.network, id)
+			env.ownContainer = id
+		}
+	}
 	mustHostDocker(t, "volume", "create", env.disk)
 	mustHostDocker(t, "run", "--rm", "--name", "dind-test-mkfs-"+suffix, "-v", env.disk+":/test-disk", "--entrypoint", "/bin/sh", image,
 		"-c", "truncate -s "+diskSize+" /test-disk/disk.img && mkfs.ext4 -q -F /test-disk/disk.img")
@@ -104,6 +116,9 @@ func (env *Env) cleanup(t *testing.T) {
 		bestEffort("rm", "-f", "-v", pod.Name)
 	}
 	bestEffort("rm", "-f", "-v", env.registry)
+	if env.ownContainer != "" {
+		bestEffort("network", "disconnect", "-f", env.network, env.ownContainer)
+	}
 	bestEffort("network", "rm", env.network)
 	bestEffort("volume", "rm", env.disk)
 }
@@ -146,10 +161,16 @@ func (env *Env) StartPod(t *testing.T, options PodOptions) *Pod {
 	args = append(args, "--entrypoint", "/bin/sh", env.image, "-c", bootstrap)
 	mustHostDocker(t, args...)
 
-	addr := mustHostDocker(t, "port", pod.Name, "1300/tcp")
-	addr = strings.TrimSpace(strings.SplitN(addr, "\n", 2)[0])
+	var addr string
+	if env.ownContainer != "" {
+		format := fmt.Sprintf("{{(index .NetworkSettings.Networks %q).IPAddress}}", env.network)
+		addr = net.JoinHostPort(mustHostDocker(t, "container", "inspect", "-f", format, pod.Name), "1300")
+	} else {
+		addr = mustHostDocker(t, "port", pod.Name, "1300/tcp")
+		addr = strings.TrimSpace(strings.SplitN(addr, "\n", 2)[0])
+	}
 	if _, _, err := net.SplitHostPort(addr); err != nil {
-		t.Fatalf("pod %s: unexpected published address %q: %v", pod.Name, addr, err)
+		t.Fatalf("pod %s: unexpected address %q: %v", pod.Name, addr, err)
 	}
 	pod.host = "tcp://" + addr
 	api, err := client.New(client.WithHost(pod.host))
