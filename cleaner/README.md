@@ -15,6 +15,8 @@ Build cache, images and volumes are not cleaned on separate timers. A pipeline t
 
 When `CLEANER_ENABLED` is `false`, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
 
+When `CLEANER_DRY_RUN` is on, `daemon-config` writes no file either, so `dockerd` also keeps Docker's default build cache garbage collection. It logs the `builder.gc` section a real run would add. See [Dry run](#dry-run).
+
 When the pod receives SIGTERM, `run.sh` signals the cleaner and waits for its shutdown routine for up to `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` plus two seconds, then kills it. After that it stops the monitor and `dockerd`, which takes about two more seconds. In the worst case shutdown takes about `CLEANER_SHUTDOWN_TIMEOUT_SECONDS` plus six seconds. The chart's grace period is 30 seconds, so keep the timeout at or below about 24.
 
 The shutdown routine:
@@ -32,7 +34,7 @@ The startup routine:
 
 1. Load the usage log, wait for the replay of the events since the pod start (see [Usage log](#usage-log)), and reconcile the log with what Docker has. If the pod is terminated during the replay, only the shutdown routine runs.
 2. Remove containers created before this pod started, with their anonymous volumes. They are leftovers of an unclean shutdown. These are logged with `tier=0 reason=leftover`.
-3. Delete the old cleaner's files in the stat directory (`events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod`, `cleaner_agent_actions_*`).
+3. Delete the old cleaner's files in the stat directory (`events/`, `last_cleaned_ts`, `last_cleaned_pod`, `last_pruned_ts`, `last_pruned_pod`, `cleaner_agent_actions_*`). In dry run they are only logged.
 4. Run the age sweep, if `CLEANER_MAX_UNUSED_AGE_HOURS` is set.
 5. Log the start summary.
 6. Enter the loop. If the volume is already below the minimum free level, the first pass runs at once. This does not delay `dockerd`.
@@ -138,7 +140,7 @@ All variables are optional. Set them through the chart's `runtime.dind.env`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
-| `CLEANER_DRY_RUN` | `false` | Log intended removals only. |
+| `CLEANER_DRY_RUN` | `false` | Log what would be removed and change nothing. See [Dry run](#dry-run). |
 | `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size with a unit, for example `5GB`. |
 | `CLEANER_SPACE_TARGET_FREE` | `25%` | Percentage or size with a unit. |
 | `CLEANER_SPACE_EMERGENCY_FREE` | `10%` | Percentage or size with a unit. |
@@ -274,7 +276,20 @@ level=INFO msg="cleaner finished" tier0_evictions=0 tier0_freed_bytes_approx=0 t
 
 `freed_bytes_approx` is the change in free space around the removal, so it is approximate.
 
-With `CLEANER_DRY_RUN` on, the message is `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue.
+### Dry run
+
+With `CLEANER_DRY_RUN` on, the cleaner changes nothing except its own state file:
+
+- An eviction is logged as `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue.
+- `daemon-config` writes no effective `daemon.json`, so `dockerd` runs with the mounted file and Docker's default build cache garbage collection. The log shows the section a real run would add, and only that section, because the rest of `daemon.json` may hold credentials:
+
+  ```
+  level=INFO msg="dry run: would add the BuildKit GC backstop; no effective daemon.json written" builder_gc="{\"enabled\":true,\"policy\":[{\"all\":true,\"minFreeSpace\":\"858993459\",\"maxUsedSpace\":\"17179869184\"}]}"
+  ```
+
+  A real run logs the same `builder_gc` with the message `BuildKit GC backstop added`. When the mounted file has its own `builder.gc`, the line says the customer's GC rules stay in effect.
+- The old cleaner's files in the stat directory are kept and logged as `would delete the old cleaner's file`.
+- At shutdown the containers, temporary images and networks are logged as `would remove` and `would prune`.
 
 ## What changed for operators
 

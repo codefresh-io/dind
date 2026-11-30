@@ -108,6 +108,34 @@ func TestStartupDeletesOldCleanerFiles(t *testing.T) {
 	}
 }
 
+func TestStartupDryRunKeepsOldCleanerFiles(t *testing.T) {
+	m, _, _, _ := newManager(t, func(o *Options) { o.Config.DryRun = true })
+	dir := m.o.StatDir
+	if err := os.Mkdir(filepath.Join(dir, "events"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"cleaner_agent_actions_images", "events", "last_cleaned_ts"}
+	for _, name := range []string{"events/1700000000", "last_cleaned_ts", "cleaner_agent_actions_images"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	startup(t, m, usage.Meta{})
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("stat dir holds %q, want %q", names, want)
+	}
+}
+
 func TestStartupReportsSummary(t *testing.T) {
 	m, f, rec, _ := newManager(t, nil)
 	f.snap = inventory.Snapshot{

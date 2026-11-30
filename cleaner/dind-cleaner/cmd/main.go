@@ -125,19 +125,29 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 		logger.Error("cannot read daemon.json", "error", err)
 		return 1
 	}
-	out, customerGC, err := daemonconfig.Generate(in, th, s.TotalBytes, s.ReservedBytes)
+	out, gc, err := daemonconfig.Generate(in, th, s.TotalBytes, s.ReservedBytes)
 	if err != nil {
 		logger.Error("cannot generate daemon.json", "input", *input, "error", err)
 		return 1
+	}
+	// Only the added section is logged: the rest of daemon.json may hold
+	// credentials.
+	if cfg.DryRun {
+		if gc == nil {
+			logger.Info("dry run: the customer's GC rules stay in effect; no effective daemon.json written")
+		} else {
+			logger.Info("dry run: would add the BuildKit GC backstop; no effective daemon.json written", "builder_gc", string(gc))
+		}
+		return 0
 	}
 	if err := os.WriteFile(*output, out, 0o644); err != nil {
 		logger.Error("cannot write daemon.json", "error", err)
 		return 1
 	}
-	if customerGC {
+	if gc == nil {
 		logger.Info("the customer's GC rules are in effect", "output", *output)
 	} else {
-		logger.Info("BuildKit GC backstop added", "output", *output)
+		logger.Info("BuildKit GC backstop added", "output", *output, "builder_gc", string(gc))
 	}
 	return 0
 }

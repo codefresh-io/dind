@@ -20,30 +20,32 @@ type gcConfig struct {
 	Policy  []gcRule `json:"policy"`
 }
 
-// Generate returns the effective daemon.json. dockerd matches the builder and
-// gc keys case-insensitively, so the lookup does too. The reserve is added to
-// minFreeSpace because BuildKit counts the root reserve as free space while
-// the cleaner's thresholds are on the df basis.
-func Generate(input []byte, th config.Thresholds, totalBytes, reservedBytes int64) ([]byte, bool, error) {
+// Generate returns the effective daemon.json and the builder.gc section it
+// added. The section is nil when the input has its own, which is then kept
+// unchanged. dockerd matches the builder and gc keys case-insensitively, so
+// the lookup does too. The reserve is added to minFreeSpace because BuildKit
+// counts the root reserve as free space while the cleaner's thresholds are on
+// the df basis.
+func Generate(input []byte, th config.Thresholds, totalBytes, reservedBytes int64) (output, gc []byte, err error) {
 	top, err := decodeObject(input, "daemon.json")
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 
 	builderKey := findKey(top, "builder")
 	builder := map[string]json.RawMessage{}
 	if builderKey != "" {
 		if builder, err = decodeObject(top[builderKey], "builder"); err != nil {
-			return nil, false, err
+			return nil, nil, err
 		}
 		if findKey(builder, "gc") != "" {
-			return input, true, nil
+			return input, nil, nil
 		}
 	} else {
 		builderKey = "builder"
 	}
 
-	gc, err := json.Marshal(gcConfig{
+	gc, err = json.Marshal(gcConfig{
 		Enabled: true,
 		Policy: []gcRule{{
 			All:          true,
@@ -52,19 +54,19 @@ func Generate(input []byte, th config.Thresholds, totalBytes, reservedBytes int6
 		}},
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	builder["gc"] = gc
 
 	top[builderKey], err = json.Marshal(builder)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
-	out, err := json.Marshal(top)
+	output, err = json.Marshal(top)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
-	return out, false, nil
+	return output, gc, nil
 }
 
 func decodeObject(data []byte, what string) (map[string]json.RawMessage, error) {

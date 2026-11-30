@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,22 +62,21 @@ func (m *Manager) removeLeftovers(ctx context.Context, snap inventory.Snapshot) 
 }
 
 func (m *Manager) deleteOldCleanerFiles() {
-	var paths []string
-	for _, name := range oldCleanerFiles {
-		paths = append(paths, filepath.Join(m.o.StatDir, name))
-	}
 	entries, err := os.ReadDir(m.o.StatDir)
 	if err != nil && !os.IsNotExist(err) {
 		m.d.Logger.Error("cannot list the stat directory", "path", m.o.StatDir, "error", err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), oldCleanerActionsPrefix) {
-			paths = append(paths, filepath.Join(m.o.StatDir, e.Name()))
+		if !slices.Contains(oldCleanerFiles, e.Name()) && !strings.HasPrefix(e.Name(), oldCleanerActionsPrefix) {
+			continue
 		}
-	}
-	for _, p := range paths {
-		if err := os.RemoveAll(p); err != nil {
-			m.d.Logger.Error("cannot delete the old cleaner's file", "path", p, "error", err)
+		path := filepath.Join(m.o.StatDir, e.Name())
+		if m.o.Config.DryRun {
+			m.d.Logger.Info("would delete the old cleaner's file", "path", path)
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			m.d.Logger.Error("cannot delete the old cleaner's file", "path", path, "error", err)
 		}
 	}
 }

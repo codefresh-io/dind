@@ -423,6 +423,8 @@ func TestScenarioDryRun(t *testing.T) {
 	fill(a, lv.min-40*mib)
 	images := strings.Fields(a.MustDocker("images", "-q"))
 	slices.Sort(images)
+	oldFile := statDir + "/last_cleaned_ts"
+	a.Exec("touch", oldFile)
 	freeA := free(a)
 	a.Stop(30 * time.Second)
 
@@ -443,6 +445,18 @@ func TestScenarioDryRun(t *testing.T) {
 	}
 	if d := free(b) - freeA; d < -5*mib || d > 5*mib {
 		t.Errorf("free space changed by %d bytes under dry run, want within 5 MiB", d)
+	}
+	if args := dockerdArgs(t, b); !strings.Contains(args, "--config-file "+mountedDaemonJSON) {
+		t.Errorf("dockerd does not use %s under dry run: %s", mountedDaemonJSON, args)
+	}
+	if b.Exists(effectiveDaemonJSON) {
+		t.Errorf("%s exists under dry run:\n%s", effectiveDaemonJSON, b.Exec("cat", effectiveDaemonJSON))
+	}
+	if logs := b.Logs(); !strings.Contains(logs, "would add the BuildKit GC backstop") || !strings.Contains(logs, "minFreeSpace") {
+		t.Errorf("the log does not show the builder.gc section a real run would add:\n%s", logs)
+	}
+	if !b.Exists(oldFile) {
+		t.Errorf("%s was deleted under dry run", oldFile)
 	}
 }
 

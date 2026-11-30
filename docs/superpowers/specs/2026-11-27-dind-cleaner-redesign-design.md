@@ -163,7 +163,7 @@ The order follows harm. Losing a pulled image costs a re-pull. Losing an exited 
 - Build cache enters the queue by record age. When the oldest item is build cache, the cleaner prunes build cache older than the next image or volume in the queue (or older than the pod start in tier 1, if none), using the prune API's `until` filter. Tier 1 prunes without `all`, so shared and internal records stay; tier 2 uses `all`.
 - An image, volume or container is tried at most once per pass, so an object that Docker reports removed but keeps listing cannot make a pass spin. A build-cache batch is skipped for the pass only when its prune fails or deletes nothing: a bounded prune can leave free space just short of the target, and pruning the same batch again must come before newer items. A failed removal (conflict, in use, has children) skips that item for the pass. Every Docker call has a timeout, `CLEANER_DOCKER_TIMEOUT_SECONDS`. No single failure ends the pass.
 - Space freed per item is the change in free space around the call. It is approximate and logged as such.
-- In dry-run mode the cleaner logs what it would remove and removes nothing.
+- In dry-run mode the cleaner logs what it would remove and removes nothing. It changes nothing else either, apart from its own state file: `daemon-config` writes no effective config, so `dockerd` keeps Docker's default builder GC, and logs the `builder.gc` section it would add (only that section, because the rest of `daemon.json` may hold credentials); the old cleaner's files in the stat directory are logged, not deleted.
 
 ### Pins
 
@@ -225,7 +225,7 @@ All variables are optional and set through the chart's `runtime.dind.env`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLEANER_ENABLED` | `true` | `false` runs nothing from the cleaner and leaves BuildKit GC at Docker's defaults. |
-| `CLEANER_DRY_RUN` | `false` | Log intended removals only. |
+| `CLEANER_DRY_RUN` | `false` | Log intended removals only. Nothing else changes: no effective `daemon.json`, no old files deleted. |
 | `CLEANER_SPACE_MIN_FREE` | `20%` | Percentage or size with a unit, for example `5GB`. A bare number is invalid. |
 | `CLEANER_SPACE_TARGET_FREE` | `25%` | |
 | `CLEANER_SPACE_EMERGENCY_FREE` | `10%` | |
@@ -351,3 +351,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-28: decisions made during the build are recorded in the body: the age sweep's build-cache bound is capped at the pod start; a container is removed with its anonymous volumes unless a volume it mounts is pinned; the tracker falls back to the image name when inspecting the container fails. Also from the whole-branch review: an image, volume or container is tried at most once per pass (a build-cache batch is skipped only after a failed or empty prune), the shutdown lists only containers before its removals, and the end summary counts the containers and "Exporting volume data" images it removed.
 - 2026-11-28: open decision: the `+ 2` second margin and the 0.1-second poll in `run.sh` are hard-coded. The user will decide later whether they become variables.
 - 2026-11-30: `run.sh` checks the effective config with `dockerd --validate` and uses the original file when `dockerd` rejects it. The pull-request review found that a rejected effective config was retried forever, so the pod never got a daemon. The check does not catch a rule that BuildKit rejects only when the daemon starts. Decided by the user.
+- 2026-11-30: dry run changes nothing but the state file. The pull-request review found that it still replaced Docker's default builder GC with the backstop, which is inert above half the emergency level, and still deleted the old cleaner's files. In dry run `daemon-config` now writes no effective config and logs the `builder.gc` section it would add, and the startup routine logs the old files it would delete. A real run logs the added section too. Decided by the user.

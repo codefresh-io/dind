@@ -31,12 +31,12 @@ func wantGC(minFree string) map[string]any {
 
 func TestGenerateAddsBackstop(t *testing.T) {
 	in := `{"hosts":["unix:///var/run/docker.sock"],"builder":{"entitlements":{"network-host":true}}}`
-	out, custom, err := Generate([]byte(in), th, 1000, 30)
+	out, gc, err := Generate([]byte(in), th, 1000, 30)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if custom {
-		t.Error("customGC = true, want false")
+	if got := decode(t, gc); !reflect.DeepEqual(got, wantGC("80")) {
+		t.Errorf("returned gc section = %v, want %v", got, wantGC("80"))
 	}
 	got, want := decode(t, out), decode(t, []byte(in))
 	if !reflect.DeepEqual(got["hosts"], want["hosts"]) {
@@ -60,15 +60,15 @@ func TestGenerateAddsBackstop(t *testing.T) {
 }
 
 func TestGenerateEmptyObject(t *testing.T) {
-	out, custom, err := Generate([]byte(`{}`), th, 1000, 30)
+	out, gc, err := Generate([]byte(`{}`), th, 1000, 30)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if custom {
-		t.Error("customGC = true, want false")
+	if got := decode(t, gc); !reflect.DeepEqual(got, wantGC("80")) {
+		t.Errorf("returned gc section = %v, want %v", got, wantGC("80"))
 	}
-	if gc := decode(t, out)["builder"].(map[string]any)["gc"]; !reflect.DeepEqual(gc, wantGC("80")) {
-		t.Errorf("builder.gc = %v, want %v", gc, wantGC("80"))
+	if got := decode(t, out)["builder"].(map[string]any)["gc"]; !reflect.DeepEqual(got, wantGC("80")) {
+		t.Errorf("builder.gc = %v, want %v", got, wantGC("80"))
 	}
 }
 
@@ -78,12 +78,12 @@ func TestGenerateKeepsCustomerGC(t *testing.T) {
 		`{"Builder":{"GC":{}}}`,
 		`{"builder":{"Gc":{"policy":[]}}}`,
 	} {
-		out, custom, err := Generate([]byte(in), th, 1000, 30)
+		out, gc, err := Generate([]byte(in), th, 1000, 30)
 		if err != nil {
 			t.Fatalf("Generate(%s): %v", in, err)
 		}
-		if !custom {
-			t.Errorf("Generate(%s): customGC = false, want true", in)
+		if gc != nil {
+			t.Errorf("Generate(%s): returned gc section = %s, want none", in, gc)
 		}
 		if !bytes.Equal(out, []byte(in)) {
 			t.Errorf("Generate(%s) = %s, want input unchanged", in, out)

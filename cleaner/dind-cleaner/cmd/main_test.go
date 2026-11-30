@@ -101,6 +101,32 @@ func TestDaemonConfigCommand(t *testing.T) {
 		t.Errorf("stdout does not mention the customer's GC rules:\n%s", stdout.String())
 	}
 
+	dryRun := envOf(map[string]string{"CLEANER_DRY_RUN": "1"})
+	out = filepath.Join(dir, "dry-run-out.json")
+	stdout.Reset()
+	if code := run(daemonConfig(plain, out), dryRun, &stdout); code != 0 {
+		t.Fatalf("daemon-config in dry run = %d, want 0\n%s", code, stdout.String())
+	}
+	assertMissing(t, out, "dry run")
+	for _, want := range []string{"would add the BuildKit GC backstop", "minFreeSpace", rule.MinFreeSpace} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("dry-run stdout does not contain %q:\n%s", want, stdout.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "docker.sock") {
+		t.Errorf("dry-run stdout shows more of daemon.json than the added section:\n%s", stdout.String())
+	}
+
+	out = filepath.Join(dir, "dry-run-customer-out.json")
+	stdout.Reset()
+	if code := run(daemonConfig(customer, out), dryRun, &stdout); code != 0 {
+		t.Fatalf("daemon-config in dry run with customer GC = %d, want 0\n%s", code, stdout.String())
+	}
+	assertMissing(t, out, "dry run with customer GC")
+	if !strings.Contains(stdout.String(), "customer's GC rules") || strings.Contains(stdout.String(), "defaultKeepStorage") {
+		t.Errorf("dry-run stdout must mention the customer's GC rules without showing them:\n%s", stdout.String())
+	}
+
 	for name, value := range map[string]string{"CLEANER_ENABLED": "false", "DISABLE_CLEANER_AGENT": "1"} {
 		out := filepath.Join(dir, "disabled-out.json")
 		stdout.Reset()
