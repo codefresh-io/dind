@@ -103,16 +103,18 @@ func (l *Log) Save(path string, podStart time.Time) error {
 	return nil
 }
 
+// writeAtomic writes data to a temporary file next to path and renames it
+// into place. The temporary name is fixed: saves are serialized, and the next
+// save overwrites the file a cleaner killed before the rename left behind.
 func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create usage log directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	tmpName := path + ".tmp"
+	tmp, err := os.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create usage log temp file: %w", err)
 	}
-	tmpName := tmp.Name()
 	fail := func(err error) error {
 		tmp.Close()
 		os.Remove(tmpName)

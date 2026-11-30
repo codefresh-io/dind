@@ -124,6 +124,34 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSaveReplacesALeftoverTempFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path+".tmp", []byte(`{"version":1,"images":{"half`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New()
+	l.TouchImage("sha256:a", t1)
+	if err := l.Save(path, t1); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "state.json" {
+		t.Errorf("directory entries = %v, want only state.json: the temp file a killed cleaner left must not stay", entries)
+	}
+	got, _, err := Load(path, time.Now())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !reflect.DeepEqual(got.View(), l.View()) {
+		t.Errorf("View = %v, want %v", got.View(), l.View())
+	}
+}
+
 func TestLoadMissing(t *testing.T) {
 	l, meta, err := Load(filepath.Join(t.TempDir(), "absent.json"), t1)
 	if err != nil {

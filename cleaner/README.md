@@ -41,7 +41,7 @@ The startup routine:
 
 ### Usage log
 
-Docker keeps no last-use time for images or volumes, so the cleaner records it from the Docker event stream and keeps a state file at `${DIND_VOLUME_STAT_DIR}/cleaner/state.json`. The file holds a schema version, the start time of the pod that last wrote it, and a last-used time per image ID and per volume name. The file is written atomically, at most once per `CLEANER_STATE_WRITE_INTERVAL_SECONDS`, and at shutdown. An unreadable file or an unknown version means the log starts empty, with a log line.
+Docker keeps no last-use time for images or volumes, so the cleaner records it from the Docker event stream and keeps a state file at `${DIND_VOLUME_STAT_DIR}/cleaner/state.json`. The file holds a schema version, the start time of the pod that last wrote it, and a last-used time per image ID and per volume name. The file is written atomically, through `state.json.tmp` next to it, at most once per `CLEANER_STATE_WRITE_INTERVAL_SECONDS`, and at shutdown. If the cleaner is killed in the middle of a write, the next write replaces the temporary file. An unreadable file or an unknown version means the log starts empty, with a log line.
 
 | Docker event | Effect |
 |---|---|

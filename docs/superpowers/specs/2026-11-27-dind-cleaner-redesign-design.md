@@ -79,7 +79,7 @@ This design replaces the cleaner with a single space manager for the data root. 
 
 The cleaner keeps a small state file on the volume, `${DIND_VOLUME_STAT_DIR}/cleaner/state.json`: a schema version, the start time of the pod that last wrote it, and a last-used time per image ID and per volume name.
 
-- Written atomically (temp file, then rename), at most once per `CLEANER_STATE_WRITE_INTERVAL_SECONDS` when changed, and at shutdown. A failed write (for example, disk full) is tolerated and retried.
+- Written atomically (temp file, then rename), at most once per `CLEANER_STATE_WRITE_INTERVAL_SECONDS` when changed, and at shutdown. The temp file has a fixed name, `state.json.tmp`, so the next write replaces one that a killed cleaner left behind. A failed write (for example, disk full) is tolerated and retried.
 - An unreadable file or unknown version means starting empty, with a log line.
 
 **Sources of "used now":**
@@ -374,3 +374,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: open decision: on `local` the node agent deletes idle volumes at the level where the cleaner starts evicting, so the cleaner trims running builds' cache first. The pull-request review found it while checking `dind-volume-utils`; it is not a regression. It is recorded under Follow-ups, and the user will decide later what to advise operators. Decided by the user.
 - 2026-11-30: the stage-2 metrics include the time spent below the emergency level. The pull-request review pointed out that a build that fills the volume itself runs between the emergency level and the tier-2 target, which is where a no-space report after release would most likely come from. The behaviour is as designed and unchanged. Decided by the user.
 - 2026-11-30: the README and this document say that the backstop replaces Docker's default rule for cache mounts, local sources and git checkouts unused for 48 hours. The behaviour is unchanged; the pull-request review asked for it to be stated. Decided by the user.
+- 2026-12-01: the state file's temporary file has a fixed name. The pull-request review found that each write used a new random name, so a cleaner killed between creating the file and renaming it left a file on the persistent volume that nothing removed. Writes are serialized, so one name is enough, and the next write replaces a leftover. Decided by the user.
