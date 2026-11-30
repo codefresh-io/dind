@@ -1,0 +1,26 @@
+.dockerignore
+  s_f03e2b02bb7f6c::t_147a25c7bd0353 5-7
+Dockerfile
+  s_f03e2b02bb7f6c::t_147a25c7bd0353 48-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9819360958df2903c9a767fd0f397176a7b6c8fd",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
