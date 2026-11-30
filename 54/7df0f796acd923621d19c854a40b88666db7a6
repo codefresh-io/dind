@@ -1,0 +1,41 @@
+cleaner/dind-cleaner/internal/manager/pass_test.go
+  s_f03e2b02bb7f6c::t_767d8d207a067a 92,297-298
+cleaner/dind-cleaner/internal/report/report_test.go
+  s_f03e2b02bb7f6c::t_fecb105ffaddb3 6
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 47,51,74
+  s_f03e2b02bb7f6c::t_767d8d207a067a 27-43,64
+cleaner/dind-cleaner/internal/manager/startup.go
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 53
+cleaner/dind-cleaner/internal/manager/manager.go
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 61,77
+cleaner/dind-cleaner/internal/report/report.go
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 6,23-48,78,130,153-155,157-158
+cleaner/dind-cleaner/internal/manager/lifecycle_test.go
+  s_f03e2b02bb7f6c::t_fecb105ffaddb3 76
+  s_f03e2b02bb7f6c::t_767d8d207a067a 75,194-195,399-400
+cleaner/dind-cleaner/internal/manager/pass.go
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 76,90,92,138,179-182
+cleaner/dind-cleaner/internal/manager/sweep.go
+  s_f03e2b02bb7f6c::t_16843e6e62ca93 32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "547df0f796acd923621d19c854a40b88666db7a6",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
