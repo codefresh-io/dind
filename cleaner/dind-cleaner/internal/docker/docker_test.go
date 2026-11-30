@@ -171,7 +171,10 @@ func TestEventsStopTheRequestWhenTheCallerStopsRanging(t *testing.T) {
 		<-request.Context().Done()
 	})
 
-	for range cli.Events(context.Background(), time.Unix(1, 0), "volume") {
+	for _, err := range cli.Events(context.Background(), time.Unix(1, 0), "volume") {
+		if err != nil {
+			t.Fatalf("the first event came with an error: %v", err)
+		}
 		break
 	}
 	select {

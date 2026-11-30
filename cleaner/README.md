@@ -322,6 +322,7 @@ The Go module is in `cleaner/dind-cleaner`. Run these from the repository root.
 | Command | What it runs |
 |---|---|
 | `make test` | `go vet` and the unit tests with the race detector. |
+| `make lint` | `golangci-lint` with the module's `.golangci.yml`, over the unit and the integration tests' code. It needs `golangci-lint` 2 built with the Go version in `go.mod` or newer. |
 | `make facts` | Builds the image and runs the tests that confirm the Docker behaviour the design relies on. |
 | `make integration` | Builds the image and runs every integration test, including the fact tests. |
 

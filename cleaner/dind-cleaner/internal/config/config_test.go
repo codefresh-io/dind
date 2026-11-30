@@ -49,8 +49,8 @@ func TestLoadDefaults(t *testing.T) {
 
 func pct(percent float64) Level { return Level{Percent: percent} }
 
-func levels(min, target, emergency float64) Levels {
-	return Levels{pct(min), pct(target), pct(emergency)}
+func levels(minFree, target, emergency float64) Levels {
+	return Levels{Min: pct(minFree), Target: pct(target), Emergency: pct(emergency)}
 }
 
 func TestLoadTimings(t *testing.T) {

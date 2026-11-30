@@ -18,10 +18,10 @@ const (
 	lifecycleWait       = 30 * time.Second
 )
 
-func waitCleanerStarted(t *testing.T, pod *Pod, n int) {
+func waitCleanerStarted(t *testing.T, pod *Pod) {
 	t.Helper()
 	Eventually(t, lifecycleWait, "the cleaner's start summary", func() bool {
-		return strings.Count(pod.Logs(), cleanerStartedMsg) >= n
+		return strings.Contains(pod.Logs(), cleanerStartedMsg)
 	})
 }
 
@@ -70,7 +70,7 @@ func cleanerPodStart(t *testing.T, pod *Pod) string {
 func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 	env := NewEnv(t)
 	pod := env.StartPod(t, PodOptions{})
-	waitCleanerStarted(t, pod, 1)
+	waitCleanerStarted(t, pod)
 
 	data := pod.Exec("cat", effectiveDaemonJSON)
 	var effective struct {
@@ -160,7 +160,7 @@ func TestScenarioDisabled(t *testing.T) {
 func TestScenarioImagesLibWithoutALibrary(t *testing.T) {
 	pod := NewEnv(t).StartPod(t, PodOptions{Env: map[string]string{"USE_DIND_IMAGES_LIB": "true"}})
 	saveLogsOnFailure(t, pod)
-	waitCleanerStarted(t, pod, 1)
+	waitCleanerStarted(t, pod)
 
 	if args := cleanerArgs(pod); !strings.Contains(args, "--data-root /var/lib/docker ") {
 		t.Errorf("the cleaner does not run on the data root dockerd uses: %s", args)
@@ -175,7 +175,7 @@ func TestScenarioImagesLibWithoutALibrary(t *testing.T) {
 
 func TestScenarioCleanerRestarted(t *testing.T) {
 	pod := NewEnv(t).StartPod(t, PodOptions{Env: map[string]string{"CLEANER_RESTART_INTERVAL_SECONDS": "2"}})
-	waitCleanerStarted(t, pod, 1)
+	waitCleanerStarted(t, pod)
 	podStart := cleanerPodStart(t, pod)
 
 	pod.Exec("pkill", "-9", "-x", "dind-cleaner")
@@ -191,7 +191,7 @@ func TestScenarioCleanerRestarted(t *testing.T) {
 func TestScenarioShutdownInsideTimeout(t *testing.T) {
 	env := NewEnv(t)
 	pod := env.StartPod(t, PodOptions{})
-	waitCleanerStarted(t, pod, 1)
+	waitCleanerStarted(t, pod)
 
 	ref := pod.SeedBusybox()
 	pod.MustDocker("run", "-d", ref, "sleep", "3600")

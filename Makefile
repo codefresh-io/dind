@@ -2,11 +2,14 @@ IT_IMAGE ?= dind-cleaner-it:local
 IT_MKFS_IMAGE ?= dind-it-mkfs:local
 GO_DIR := cleaner/dind-cleaner
 
-.PHONY: test image facts integration
+.PHONY: test lint image facts integration
 
 test:
 	bash -n run.sh
 	cd $(GO_DIR) && go vet ./... && go vet -tags integration ./integration/... && go test -race ./...
+
+lint:
+	cd $(GO_DIR) && golangci-lint run ./...
 
 image:
 	docker build -t $(IT_IMAGE) .
