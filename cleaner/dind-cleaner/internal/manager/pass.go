@@ -195,14 +195,14 @@ func (m *Manager) remove(ctx context.Context, c policy.Candidate, tier int, snap
 		if c.Until.IsZero() {
 			return errors.New("build-cache candidate has no until bound")
 		}
-		short := p.ShortBytes
+		pruneBytes := p.PruneBytes
 		if tier == 2 {
-			short = p.ShortBytesEmergency
+			pruneBytes = p.EmergencyPruneBytes
 		}
 		deleted, err := m.d.Docker.PruneBuildCache(ctx, docker.PruneOptions{
 			Until:        c.Until,
 			All:          c.All,
-			MaxUsedBytes: policy.PruneBound(snap.BuildCache, short),
+			MaxUsedBytes: policy.PruneBound(snap.BuildCache, pruneBytes),
 		})
 		if err != nil {
 			return err

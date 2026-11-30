@@ -255,8 +255,8 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-func PruneBound(records []inventory.CacheRecord, shortBytes int64) int64 {
-	if shortBytes <= 0 {
+func PruneBound(records []inventory.CacheRecord, pruneBytes int64) int64 {
+	if pruneBytes <= 0 {
 		return 0
 	}
 	var unshared int64
@@ -265,7 +265,7 @@ func PruneBound(records []inventory.CacheRecord, shortBytes int64) int64 {
 			unshared += r.Size
 		}
 	}
-	if bound := unshared - shortBytes; bound >= 1 {
+	if bound := unshared - pruneBytes; bound >= 1 {
 		return bound
 	}
 	return 0

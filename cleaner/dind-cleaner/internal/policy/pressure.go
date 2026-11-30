@@ -8,8 +8,14 @@ import (
 type Pressure struct {
 	BelowMin, BelowEmergency      bool
 	MetTarget, MetEmergencyTarget bool
-	ShortBytes                    int64 // bytes missing to the normal target, 0 if none
-	ShortBytesEmergency           int64 // bytes missing to the emergency target
+	// PruneBytes and EmergencyPruneBytes are what a build-cache prune is to
+	// free on the way to the normal and to the emergency target, 0 once that
+	// target is met. They are the bytes missing to the target or, when only
+	// inodes are missing, the bytes between the minimum and the target:
+	// BuildKit cannot bound a prune by inodes, so the cache then goes in
+	// steps of that size until the inodes are there.
+	PruneBytes          int64
+	EmergencyPruneBytes int64
 }
 
 func emergencyTarget(t config.Triple) int64 {
@@ -23,8 +29,8 @@ func Assess(s disk.Stat, th config.Thresholds) Pressure {
 		BelowEmergency:      s.FreeBytes < space.Emergency,
 		MetTarget:           s.FreeBytes >= space.Target,
 		MetEmergencyTarget:  s.FreeBytes >= emergencyTarget(space),
-		ShortBytes:          max(space.Target-s.FreeBytes, 0),
-		ShortBytesEmergency: max(emergencyTarget(space)-s.FreeBytes, 0),
+		PruneBytes:          max(space.Target-s.FreeBytes, 0),
+		EmergencyPruneBytes: max(emergencyTarget(space)-s.FreeBytes, 0),
 	}
 	if th.InodesActive {
 		inodes := th.Inodes
@@ -32,6 +38,14 @@ func Assess(s disk.Stat, th config.Thresholds) Pressure {
 		p.BelowEmergency = p.BelowEmergency || s.FreeInodes < inodes.Emergency
 		p.MetTarget = p.MetTarget && s.FreeInodes >= inodes.Target
 		p.MetEmergencyTarget = p.MetEmergencyTarget && s.FreeInodes >= emergencyTarget(inodes)
+
+		margin := space.Target - space.Min
+		if !p.MetTarget && p.PruneBytes == 0 {
+			p.PruneBytes = margin
+		}
+		if !p.MetEmergencyTarget && p.EmergencyPruneBytes == 0 {
+			p.EmergencyPruneBytes = margin
+		}
 	}
 	return p
 }

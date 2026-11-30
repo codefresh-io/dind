@@ -207,6 +207,24 @@ func TestPassBoundsBuildCachePrune(t *testing.T) {
 	})
 }
 
+func TestPassBoundsBuildCachePruneWhenOnlyInodesAreShort(t *testing.T) {
+	m, f, _, clk := newManager(t, func(o *Options) {
+		o.Thresholds.Inodes = config.Triple{Min: 200, Target: 250, Emergency: 100}
+		o.Thresholds.InodesActive = true
+	})
+	f.disk.stat.FreeBytes = 300
+	f.disk.stat.TotalInodes, f.disk.stat.FreeInodes = 1000, 150
+	f.snap.BuildCache = []inventory.CacheRecord{
+		{ID: "r1", Type: "regular", Size: 300, Created: at(-40), LastUsed: at(-40)},
+		{ID: "r2", Type: "regular", Size: 300, Created: at(-35), LastUsed: at(-35)},
+	}
+
+	tickCtx(endedAfter(t, f, 0), m, clk, 0)
+
+	// 600 bytes of cache less the 50 between the minimum and the target.
+	wantRemovals(t, f, fmt.Sprintf("prune until=%s all=false max=550", stamp(T0)))
+}
+
 func TestPassPrunesTheSameBatchAgainWhenABoundedPruneFallsShort(t *testing.T) {
 	m, f, rec, clk := newManager(t, nil)
 	f.disk.stat.FreeBytes = 150
