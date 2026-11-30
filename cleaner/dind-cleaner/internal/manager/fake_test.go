@@ -228,7 +228,7 @@ func newManager(t *testing.T, mutate func(*Options)) (*Manager, *fakeDocker, *re
 	statDir := t.TempDir()
 	o := Options{
 		Config:     config.Config{IdleRecheckInterval: 30 * time.Second},
-		Thresholds: config.Thresholds{Space: config.Triple{Min: 200, Target: 250, Emergency: 100}},
+		Thresholds: config.DiskThresholds{Space: config.Thresholds{Min: 200, Target: 250, Emergency: 100}},
 		PodStart:   T0,
 		StatDir:    statDir,
 		StatePath:  filepath.Join(statDir, "cleaner", "state.json"),

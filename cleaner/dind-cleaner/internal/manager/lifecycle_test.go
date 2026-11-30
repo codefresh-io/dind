@@ -152,9 +152,9 @@ func TestStartupReportsSummary(t *testing.T) {
 		t.Fatalf("started reported %d times, want 1", len(rec.started))
 	}
 	want := report.StartSummary{
-		Disk:   f.disk.stat,
-		Levels: m.thresholds,
-		Images: 2, Volumes: 1, BuildCacheRecords: 2, BuildCacheBytes: 30,
+		Disk:       f.disk.stat,
+		Thresholds: m.thresholds,
+		Images:     2, Volumes: 1, BuildCacheRecords: 2, BuildCacheBytes: 30,
 		StateFound: true, StateAge: 90 * time.Second,
 	}
 	if got := rec.started[0]; got != want {

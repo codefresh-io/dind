@@ -26,7 +26,7 @@ type gcConfig struct {
 // the lookup does too. The reserve is added to minFreeSpace because BuildKit
 // counts the root reserve as free space while the cleaner's thresholds are on
 // the df basis.
-func Generate(input []byte, th config.Thresholds, totalBytes, reservedBytes int64) (output, gc []byte, err error) {
+func Generate(input []byte, th config.DiskThresholds, totalBytes, reservedBytes int64) (output, gc []byte, err error) {
 	top, err := decodeObject(input, "daemon.json")
 	if err != nil {
 		return nil, nil, err

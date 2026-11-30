@@ -238,7 +238,7 @@ func TestAnEmptyPruneIsNotLoggedAsAFailure(t *testing.T) {
 
 func TestPassBoundsBuildCachePruneWhenOnlyInodesAreShort(t *testing.T) {
 	m, f, _, clk := newManager(t, func(o *Options) {
-		o.Thresholds.Inodes = config.Triple{Min: 200, Target: 250, Emergency: 100}
+		o.Thresholds.Inodes = config.Thresholds{Min: 200, Target: 250, Emergency: 100}
 		o.Thresholds.InodesActive = true
 	})
 	f.disk.stat.FreeBytes = 300

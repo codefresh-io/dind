@@ -9,11 +9,14 @@ import (
 	"github.com/docker/go-units"
 )
 
+// Level is one level as configured: a percentage of the filesystem or an
+// absolute size.
 type Level struct {
 	Percent float64
 	Bytes   int64
 }
 
+// Levels are the configured levels of one resource, space or inodes.
 type Levels struct {
 	Min       Level
 	Target    Level
@@ -24,15 +27,18 @@ func DefaultLevels() Levels {
 	return Levels{Min: Level{Percent: 20}, Target: Level{Percent: 25}, Emergency: Level{Percent: 10}}
 }
 
-type Triple struct {
+// Thresholds are the levels of one resource resolved against the filesystem:
+// free bytes for space, free inodes for inodes.
+type Thresholds struct {
 	Min       int64
 	Target    int64
 	Emergency int64
 }
 
-type Thresholds struct {
-	Space        Triple
-	Inodes       Triple
+// DiskThresholds are the thresholds of the data root's filesystem.
+type DiskThresholds struct {
+	Space        Thresholds
+	Inodes       Thresholds
 	InodesActive bool
 }
 
@@ -50,18 +56,18 @@ func (l Level) resolve(total int64) int64 {
 	return int64(float64(total) * l.Percent / 100)
 }
 
-func (l Levels) resolve(total int64) Triple {
-	return Triple{Min: l.Min.resolve(total), Target: l.Target.resolve(total), Emergency: l.Emergency.resolve(total)}
+func (l Levels) resolve(total int64) Thresholds {
+	return Thresholds{Min: l.Min.resolve(total), Target: l.Target.resolve(total), Emergency: l.Emergency.resolve(total)}
 }
 
-func (t Triple) valid(total int64) bool {
+func (t Thresholds) valid(total int64) bool {
 	return 0 < t.Emergency && t.Emergency < t.Min && t.Min < t.Target && t.Target < total
 }
 
-func resolveResource(name string, levels Levels, total int64) (Triple, string) {
-	triple := levels.resolve(total)
-	if triple.valid(total) {
-		return triple, ""
+func resolveResource(name string, levels Levels, total int64) (Thresholds, string) {
+	thresholds := levels.resolve(total)
+	if thresholds.valid(total) {
+		return thresholds, ""
 	}
 	note := fmt.Sprintf(
 		"%s levels min %s, target %s, emergency %s need 0 < emergency < min < target < total (%d); using defaults",
@@ -69,9 +75,9 @@ func resolveResource(name string, levels Levels, total int64) (Triple, string) {
 	return DefaultLevels().resolve(total), note
 }
 
-func (c Config) Resolve(totalBytes, totalInodes int64) (Thresholds, []string) {
+func (c Config) Resolve(totalBytes, totalInodes int64) (DiskThresholds, []string) {
 	var notes []string
-	var th Thresholds
+	var th DiskThresholds
 	var note string
 	th.Space, note = resolveResource("space", c.Space, totalBytes)
 	if note != "" {

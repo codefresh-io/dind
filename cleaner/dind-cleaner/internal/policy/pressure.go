@@ -20,11 +20,11 @@ type Pressure struct {
 	EmergencyPruneBytes int64
 }
 
-func emergencyTarget(t config.Triple) int64 {
+func emergencyTarget(t config.Thresholds) int64 {
 	return t.Emergency + (t.Target - t.Min)
 }
 
-func Assess(s disk.Stat, th config.Thresholds) Pressure {
+func Assess(s disk.Stat, th config.DiskThresholds) Pressure {
 	space := th.Space
 	p := Pressure{
 		BelowMin:            s.FreeBytes < space.Min,

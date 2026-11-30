@@ -8,16 +8,16 @@ import (
 )
 
 func TestAssess(t *testing.T) {
-	space := config.Triple{Min: 200, Target: 250, Emergency: 100}
-	bytesOnly := config.Thresholds{Space: space}
-	withInodes := config.Thresholds{Space: space, Inodes: config.Triple{Min: 200, Target: 250, Emergency: 100}, InodesActive: true}
+	space := config.Thresholds{Min: 200, Target: 250, Emergency: 100}
+	bytesOnly := config.DiskThresholds{Space: space}
+	withInodes := config.DiskThresholds{Space: space, Inodes: config.Thresholds{Min: 200, Target: 250, Emergency: 100}, InodesActive: true}
 	stat := func(freeBytes, freeInodes int64) disk.Stat {
 		return disk.Stat{TotalBytes: 1000, FreeBytes: freeBytes, TotalInodes: 1000, FreeInodes: freeInodes}
 	}
 	cases := []struct {
 		name string
 		s    disk.Stat
-		th   config.Thresholds
+		th   config.DiskThresholds
 		want Pressure
 	}{
 		{

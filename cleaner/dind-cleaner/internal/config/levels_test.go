@@ -7,16 +7,16 @@ import (
 
 func TestResolve(t *testing.T) {
 	const totalBytes, totalInodes = int64(16 << 30), int64(1_000_000)
-	defaultSpace := Triple{3435973836, 4294967296, 1717986918}
-	defaultInodes := Triple{200000, 250000, 100000}
+	defaultSpace := Thresholds{3435973836, 4294967296, 1717986918}
+	defaultInodes := Thresholds{200000, 250000, 100000}
 
 	tests := []struct {
 		name        string
 		space       Levels
 		inodes      Levels
 		totalInodes int64
-		wantSpace   Triple
-		wantInodes  Triple
+		wantSpace   Thresholds
+		wantInodes  Thresholds
 		wantActive  bool
 		wantNotes   int
 	}{
@@ -24,12 +24,12 @@ func TestResolve(t *testing.T) {
 		{
 			"absolute space",
 			Levels{Level{Bytes: 5 << 30}, Level{Bytes: 8 << 30}, Level{Bytes: 2 << 30}}, DefaultLevels(), totalInodes,
-			Triple{5 << 30, 8 << 30, 2 << 30}, defaultInodes, true, 0,
+			Thresholds{5 << 30, 8 << 30, 2 << 30}, defaultInodes, true, 0,
 		},
 		{
 			"mixed space",
 			Levels{Level{Percent: 20}, Level{Bytes: 5 << 30}, Level{Bytes: 1 << 30}}, DefaultLevels(), totalInodes,
-			Triple{3435973836, 5 << 30, 1 << 30}, defaultInodes, true, 0,
+			Thresholds{3435973836, 5 << 30, 1 << 30}, defaultInodes, true, 0,
 		},
 		{
 			"min not below target",
@@ -46,7 +46,7 @@ func TestResolve(t *testing.T) {
 			Levels{Level{Percent: 20}, Level{Bytes: 20 << 30}, Level{Percent: 10}}, DefaultLevels(), totalInodes,
 			defaultSpace, defaultInodes, true, 1,
 		},
-		{"no inode total", DefaultLevels(), DefaultLevels(), 0, defaultSpace, Triple{}, false, 0},
+		{"no inode total", DefaultLevels(), DefaultLevels(), 0, defaultSpace, Thresholds{}, false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,7 +77,7 @@ func TestResolveInodesInvalid(t *testing.T) {
 		Inodes: Levels{Level{Percent: 20}, Level{Percent: 15}, Level{Percent: 10}},
 	}
 	got, notes := c.Resolve(16<<30, 1_000_000)
-	if got.Inodes != (Triple{200000, 250000, 100000}) {
+	if got.Inodes != (Thresholds{200000, 250000, 100000}) {
 		t.Errorf("Inodes = %+v, want the defaults", got.Inodes)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "inodes") {

@@ -25,7 +25,7 @@ type Deps struct {
 
 type Options struct {
 	Config     config.Config
-	Thresholds config.Thresholds
+	Thresholds config.DiskThresholds
 	PodStart   time.Time
 	StatDir    string // the old cleaner's files live here
 	StatePath  string
@@ -33,7 +33,7 @@ type Options struct {
 
 type Manager struct {
 	config     config.Config
-	thresholds config.Thresholds
+	thresholds config.DiskThresholds
 	podStart   time.Time
 	statDir    string
 	statePath  string

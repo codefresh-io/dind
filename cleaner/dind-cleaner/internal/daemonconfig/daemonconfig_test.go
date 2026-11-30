@@ -9,7 +9,7 @@ import (
 	"github.com/codefresh-io/dind-cleaner/internal/config"
 )
 
-var th = config.Thresholds{Space: config.Triple{Min: 200, Target: 250, Emergency: 100}}
+var th = config.DiskThresholds{Space: config.Thresholds{Min: 200, Target: 250, Emergency: 100}}
 
 func decode(t *testing.T, b []byte) map[string]any {
 	t.Helper()

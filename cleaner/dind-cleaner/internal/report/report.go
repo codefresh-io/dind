@@ -49,7 +49,7 @@ func (r Reason) Tier() Tier {
 
 type StartSummary struct {
 	Disk              disk.Stat
-	Levels            config.Thresholds
+	Thresholds        config.DiskThresholds
 	Images            int
 	Volumes           int
 	BuildCacheRecords int
@@ -108,12 +108,12 @@ func (r *logReporter) Started(s StartSummary) {
 		slog.Int64("total_bytes", s.Disk.TotalBytes),
 		slog.Int64("free_inodes", s.Disk.FreeInodes),
 		slog.Int64("total_inodes", s.Disk.TotalInodes),
-		slog.Int64("min_free_bytes", s.Levels.Space.Min),
-		slog.Int64("target_free_bytes", s.Levels.Space.Target),
-		slog.Int64("emergency_free_bytes", s.Levels.Space.Emergency),
-		slog.Int64("min_free_inodes", s.Levels.Inodes.Min),
-		slog.Int64("target_free_inodes", s.Levels.Inodes.Target),
-		slog.Int64("emergency_free_inodes", s.Levels.Inodes.Emergency),
+		slog.Int64("min_free_bytes", s.Thresholds.Space.Min),
+		slog.Int64("target_free_bytes", s.Thresholds.Space.Target),
+		slog.Int64("emergency_free_bytes", s.Thresholds.Space.Emergency),
+		slog.Int64("min_free_inodes", s.Thresholds.Inodes.Min),
+		slog.Int64("target_free_inodes", s.Thresholds.Inodes.Target),
+		slog.Int64("emergency_free_inodes", s.Thresholds.Inodes.Emergency),
 		slog.Int("images", s.Images),
 		slog.Int("volumes", s.Volumes),
 		slog.Int("build_cache_records", s.BuildCacheRecords),
