@@ -319,6 +319,7 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - **Rootless branch:** port once this lands. The design assumes nothing that needs root; the data root comes from `DOCKERD_DATA_ROOT`.
 - **Possible later:** a size budget for `local`; headroom learned from past builds.
 - **BuildKit `FROM` base images:** a way to see their use, which emits no Docker event (see the known limit under Usage log).
+- **Build-cache prune bound:** let BuildKit bound the cleaner's prunes itself. A prune with `minFreeSpace` set to the pass target plus the root reserve and `maxUsedSpace` set to the filesystem size is the backstop rule at a higher level, with the `until` filter added, and BuildKit computes it on a fresher reading than the cleaner's. It would replace the bound the cleaner computes from its snapshot. It does not help when only inodes are short, and it needs its own fact test first.
 
 ## Left to the builder
 
@@ -366,3 +367,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: an image pin with no tag, no digest and no `*`, the style of the removed `preserved-images` file, is logged at startup as matching nothing. Matching stays exact. Decided by the user.
 - 2026-11-30: the age sweep interval counts from a sweep that could list Docker's objects. A sweep whose first listing failed was not tried again for a full interval. Decided by the user.
 - 2026-11-30: the cleaner keeps measuring free space as `df` shows it, and the documents state what that means on ext4. The pull-request review found that the root reserve puts the cache ceiling at 70 to 75% of the volume there, not the 75 to 80% this design's comparison and the README gave, and that `DISK_USAGE_THRESHOLD=0.8` acts five points earlier than under the old cleaner. The defaults stay 20%, 25% and 10%. Decided by the user.
+- 2026-11-30: the cleaner keeps computing the bound of a build-cache prune. The pull-request review suggested BuildKit's own `minFreeSpace` in its place; that comes from reading source and changes a behaviour a fact test pins, so it is recorded under Follow-ups. Decided by the user.
