@@ -322,6 +322,8 @@ Prerequisites for `make docker-behaviour` and `make integration`:
 
 The tests build one local image, `dind-test:local`. They create resources named `dind-test-*` and remove them afterwards. A full `make integration` run takes about ten minutes.
 
+To test an image that already exists, name it: `make integration TEST_IMAGE=<image>`. Nothing is built then, and the base images are not needed.
+
 Run a subset with `make integration ARGS='-run <regex>'`.
 
 The integration tests must pass before a release and after any Docker version change.
