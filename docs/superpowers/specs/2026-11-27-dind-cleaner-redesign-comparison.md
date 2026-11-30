@@ -58,7 +58,7 @@ Companion to `2026-11-27-dind-cleaner-redesign-design.md`.
 
 | | Current | Proposed |
 |---|---|---|
-| Trigger | 80% used at shutdown; 90% used mid-run (hard-coded). | 20% free, at any time. |
+| Trigger | 80% used at shutdown; 90% used mid-run (hard-coded). | 20% free, at any time. Free is what `df` shows as available, so on ext4, which keeps 5% for root, that is 75% used. |
 | Target | None. | 25% free. |
 | Emergency level | None. | 10% free. |
 | Inodes | Same thresholds as disk. | The same three levels, set separately. |
@@ -98,7 +98,7 @@ Companion to `2026-11-27-dind-cleaner-redesign-design.md`.
 
 ## Trade-offs to be aware of
 
-- **Volumes will sit fuller.** Today age expiry keeps volumes well below their size. The proposed cleaner lets them fill to the trigger and hold there, so usage will hover around 75–80%. Dashboards and alerts on dind volume usage should expect that.
+- **Volumes will sit fuller.** Today age expiry keeps volumes well below their size. The proposed cleaner lets them fill to the trigger and hold there, so usage (used over total) will hover around 70–75% on ext4, which keeps 5% for root, and 75–80% on a filesystem with no reserve. Dashboards and alerts on dind volume usage should expect that.
 - **`local` storage fills node disks further** for the same reason, unless an age limit is set.
 - **No cleaner metrics until stage 2.**
 - **First run after upgrade is less precise.** There is no usage log yet, so ties are broken by image build date and volume creation date. This fades as builds run.

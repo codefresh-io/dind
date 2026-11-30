@@ -126,6 +126,8 @@ Three levels, each for bytes and for inodes:
 
 Byte levels accept a percentage of the filesystem or an absolute size with a unit suffix, such as `5GB`. A bare number such as `20` is invalid: read as bytes, three levels with their percent signs forgotten would turn the cleaner off without a word. Inode levels are percentages and are skipped when the filesystem reports no inode total. The three levels of a resource are set together or not at all. An incomplete set and an invalid combination (not `emergency < min < target`) both fall back to defaults with a log line.
 
+Free space is the available space `df` shows, not the free blocks. It is what a step that does not run as root can use, and what the kubelet uses for eviction. It leaves out the root reserve (5% of the size on ext4 by default), which `dockerd` and containers that run as root can still write into, and a percentage level is a percentage of the filesystem size. So on ext4 the defaults start a pass at 75% used over total and stop it at 70%; on a filesystem with no reserve, at 80% and 75%.
+
 On `local` the same levels apply to the node's disk. The cleaner can only free its own cache, so it may run out of candidates without reaching the target; it then idles as described below.
 
 On `local`, when other volumes bring the node below `emergencyFree`, every pod on the node enters tier 2 and removes its own build's idle cache, exited containers and unpushed images, although that cannot bring the node's free space back. A build can lose an image it was about to push because of a neighbour. Stage 1 keeps this; the size budget for `local` stays a follow-up.
@@ -256,7 +258,7 @@ Interval and timeout variables carry their unit in the name. All of them are who
 
 | Variable | Handling |
 |---|---|
-| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: `minFree = 1 − value`, `targetFree = minFree + 5 points`, `emergencyFree = minFree / 2`. The chart default `0.8` gives the new defaults. |
+| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: `minFree = 1 − value`, `targetFree = minFree + 5 points`, `emergencyFree = minFree / 2`. The chart default `0.8` gives the new defaults. The old cleaner compared the value with used over total, so on ext4 the mapped level acts five points earlier than the old threshold did. |
 | `INODES_USAGE_THRESHOLD` | The same, for inodes. |
 | `CLEANER_DRY_RUN` | Same name, kept. Any non-empty value other than `false` or `0` enables it. |
 | `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Today this turns all cleaning off. It still does, unless `CLEANER_ENABLED=true`. |
@@ -363,3 +365,4 @@ Checked in the `master` sources of moby, buildkit and docker/cli, not in the exa
 - 2026-11-30: open question: whether a build-cache record that newer records were built on can be pruned before them. Docker may list such a record as unused with its own, older last use, in which case tier 1 queues it by that time and its prune deletes nothing until the newer records are gone. `TestFactBuildCacheChain` checks it; it has not run yet. Until then a prune that deletes nothing is logged as an ordinary outcome, not as a failed eviction. If the fact test fails, the fix is to date a record by the newest last use among the records built on it. Decided by the user.
 - 2026-11-30: an image pin with no tag, no digest and no `*`, the style of the removed `preserved-images` file, is logged at startup as matching nothing. Matching stays exact. Decided by the user.
 - 2026-11-30: the age sweep interval counts from a sweep that could list Docker's objects. A sweep whose first listing failed was not tried again for a full interval. Decided by the user.
+- 2026-11-30: the cleaner keeps measuring free space as `df` shows it, and the documents state what that means on ext4. The pull-request review found that the root reserve puts the cache ceiling at 70 to 75% of the volume there, not the 75 to 80% this design's comparison and the README gave, and that `DISK_USAGE_THRESHOLD=0.8` acts five points earlier than under the old cleaner. The defaults stay 20%, 25% and 10%. Decided by the user.

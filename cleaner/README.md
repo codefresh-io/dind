@@ -79,6 +79,8 @@ Every `CLEANER_CHECK_INTERVAL_SECONDS` the cleaner reads free space and free ino
 | target free | 25% | A normal pass stops here. |
 | emergency free | 10% | Below this, with nothing older left, this build's idle cache may go. |
 
+Free space is the space `df` shows as available. That is what a step that does not run as root can use, and it leaves out the filesystem's root reserve (5% of the size on ext4 by default), which `dockerd` and containers that run as root can still write into. A level given as a percentage is a percentage of the filesystem size. So on ext4 with the defaults, a pass starts when used space is above 75% of the size and stops at 70%. On a filesystem that keeps no reserve, such as XFS, the figures are 80% and 75%.
+
 The levels exist for bytes and for inodes. A pass starts when either is below its minimum and ends when both are at or above the target. Inode levels are skipped when the filesystem reports no inode total. The fallback to defaults, described under [Configuration](#configuration), applies to each resource separately.
 
 ### Tier 1: normal
@@ -177,7 +179,7 @@ No interval or timeout is hard-coded. All of them are whole seconds and must be 
 
 | Variable | Handling |
 |---|---|
-| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: min free = 1 − value, target free = min free + 5 points, emergency free = min free / 2. The chart default `0.8` gives the new defaults. It must be strictly between 0 and 1. |
+| `DISK_USAGE_THRESHOLD` | Used when none of the three `CLEANER_SPACE_*_FREE` levels is set: min free = 1 − value, target free = min free + 5 points, emergency free = min free / 2. The chart default `0.8` gives the new defaults. It must be strictly between 0 and 1. The old cleaner compared the value with used over total; the new levels count available space, so on ext4 the same value acts five points earlier (see [Levels](#levels)). |
 | `INODES_USAGE_THRESHOLD` | The same, for inodes. |
 | `CLEANER_DRY_RUN` | Same name, kept. |
 | `DISABLE_CLEANER_AGENT` set with `CLEAN_DOCKER` unset | Turns the cleaner off, as before, unless `CLEANER_ENABLED` is set to `true`. |
@@ -297,7 +299,7 @@ With `CLEANER_DRY_RUN` on, the cleaner changes nothing except its own state file
 
 ## What changed for operators
 
-- Volumes sit fuller. The old cleaner expired cache by age, which kept volumes well below their size. This one lets them fill to the minimum free level and hold there, so usage hovers around 75 to 80%. Dashboards and alerts on dind volume usage should expect that.
+- Volumes sit fuller. The old cleaner expired cache by age, which kept volumes well below their size. This one lets them fill to the minimum free level and hold there, so usage (used over total, as `docker_volume_kb_usage` reports it) hovers around 70 to 75% on ext4 and 75 to 80% on a filesystem that keeps no root reserve. See [Levels](#levels). Dashboards and alerts on dind volume usage should expect that.
 - `local` storage fills node disks further, for the same reason, unless an age limit is set. See [`local` storage](#local-storage).
 - The old cleaner's metrics are gone until stage 2: `docker_volume_last_cleaned_ts`, `docker_volume_last_pruned_ts` and `docker_volume_cleaner_agent_actions_*`. Disk and inode usage metrics are unchanged.
 - The first run after an upgrade is less precise. There is no usage log yet, so ties are broken by image build date and volume creation date. This fades as builds run.
