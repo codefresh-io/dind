@@ -59,6 +59,10 @@ func ev(typ, action, id string) docker.Event {
 	return docker.Event{Type: typ, Action: action, ID: id, Time: t0}
 }
 
+func apply(ctx context.Context, log *usage.Log, resolver Resolver, event docker.Event) (bool, error) {
+	return New(Options{}, Deps{Resolver: resolver, Usage: log}).apply(ctx, event)
+}
+
 func TestApply(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -80,7 +84,7 @@ func TestApply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := usage.New()
-			wake, err := Apply(ctx, l, newResolver(), tc.ev)
+			wake, err := apply(ctx, l, newResolver(), tc.ev)
 			if err != nil || wake {
 				t.Fatalf("wake=%v err=%v", wake, err)
 			}
@@ -105,7 +109,7 @@ func TestApply(t *testing.T) {
 	t.Run("image tag by ID skips resolution", func(t *testing.T) {
 		l := usage.New()
 		r := newResolver()
-		if _, err := Apply(ctx, l, r, ev("image", "tag", "sha256:xyz")); err != nil {
+		if _, err := apply(ctx, l, r, ev("image", "tag", "sha256:xyz")); err != nil {
 			t.Fatal(err)
 		}
 		if !l.View().Images["sha256:xyz"].Equal(t0) || r.imageIDCalled != 0 {
@@ -117,10 +121,10 @@ func TestApply(t *testing.T) {
 		l := usage.New()
 		l.TouchImage("sha256:img", t0)
 		l.TouchVolume("v", t0)
-		if _, err := Apply(ctx, l, newResolver(), ev("image", "delete", "sha256:img")); err != nil {
+		if _, err := apply(ctx, l, newResolver(), ev("image", "delete", "sha256:img")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Apply(ctx, l, newResolver(), ev("volume", "destroy", "v")); err != nil {
+		if _, err := apply(ctx, l, newResolver(), ev("volume", "destroy", "v")); err != nil {
 			t.Fatal(err)
 		}
 		if v := l.View(); len(v.Images) != 0 || len(v.Volumes) != 0 {
@@ -131,7 +135,7 @@ func TestApply(t *testing.T) {
 	for _, action := range []string{"die", "destroy"} {
 		t.Run("container "+action+" wakes", func(t *testing.T) {
 			l := usage.New()
-			wake, err := Apply(ctx, l, newResolver(), ev("container", action, "c1"))
+			wake, err := apply(ctx, l, newResolver(), ev("container", action, "c1"))
 			if err != nil || !wake {
 				t.Fatalf("wake=%v err=%v", wake, err)
 			}
@@ -148,7 +152,7 @@ func TestApply(t *testing.T) {
 	} {
 		t.Run(e.Type+" "+e.Action+" ignored", func(t *testing.T) {
 			l := usage.New()
-			wake, err := Apply(ctx, l, newResolver(), e)
+			wake, err := apply(ctx, l, newResolver(), e)
 			if err != nil || wake {
 				t.Fatalf("wake=%v err=%v", wake, err)
 			}
@@ -165,7 +169,7 @@ func TestApplyContainerGoneFallsBackToImageName(t *testing.T) {
 	e.Image = "alpine:3.20"
 
 	l := usage.New()
-	wake, err := Apply(ctx, l, newResolver(), e)
+	wake, err := apply(ctx, l, newResolver(), e)
 	if err != nil || wake {
 		t.Fatalf("wake=%v err=%v", wake, err)
 	}
@@ -175,7 +179,7 @@ func TestApplyContainerGoneFallsBackToImageName(t *testing.T) {
 
 	l = usage.New()
 	e.Image = "missing:1"
-	if _, err := Apply(ctx, l, newResolver(), e); err == nil {
+	if _, err := apply(ctx, l, newResolver(), e); err == nil {
 		t.Fatal("expected an error")
 	}
 	if v := l.View(); len(v.Images) != 0 {
@@ -187,7 +191,7 @@ func TestApplyContainerInspectFailureFallsBackToImageName(t *testing.T) {
 	e := ev("container", "start", "c1")
 	e.Image = "alpine:3.20"
 	l := usage.New()
-	if _, err := Apply(context.Background(), l, timeoutResolver{newResolver()}, e); err != nil {
+	if _, err := apply(context.Background(), l, timeoutResolver{newResolver()}, e); err != nil {
 		t.Fatal(err)
 	}
 	if !l.View().Images["sha256:alp"].Equal(t0) {
@@ -196,7 +200,7 @@ func TestApplyContainerInspectFailureFallsBackToImageName(t *testing.T) {
 
 	e.Image = "missing:1"
 	l = usage.New()
-	_, err := Apply(context.Background(), l, timeoutResolver{newResolver()}, e)
+	_, err := apply(context.Background(), l, timeoutResolver{newResolver()}, e)
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, notFound{}) {
 		t.Fatalf("err = %v, want both failures", err)
 	}
@@ -317,21 +321,30 @@ var replayEnd = t0.Add(-30 * time.Minute)
 
 func options(since time.Time, retry time.Duration, wake func()) Options {
 	return Options{
-		PodStart: since,
-		Covered:  since,
-		Retry:    retry,
-		Now:      func() time.Time { return replayEnd },
-		Ready:    func() {},
-		Wake:     wake,
-		Logger:   discard(),
+		PodStart:      since,
+		Covered:       since,
+		RetryInterval: retry,
+		Ready:         func() {},
+		Wake:          wake,
 	}
 }
 
 func runAsync(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) <-chan struct{} {
+	return runAsyncLogging(ctx, src, l, r, o, discard())
+}
+
+func runAsyncLogging(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options, logger *slog.Logger) <-chan struct{} {
+	tracker := New(o, Deps{
+		Source:   src,
+		Resolver: r,
+		Usage:    l,
+		Logger:   logger,
+		Now:      func() time.Time { return replayEnd },
+	})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Run(ctx, src, l, r, o)
+		tracker.Run(ctx)
 	}()
 	return done
 }
@@ -658,10 +671,9 @@ func TestCatchUpWarnsWhenTheWindowIsLost(t *testing.T) {
 			src.replays = []scriptedReplay{{events: tc.events}}
 			o := options(t0.Add(-time.Hour), time.Hour, func() {})
 			o.Covered = covered
-			o.Logger = slog.New(slog.NewTextHandler(&buf, nil))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			done := runAsync(ctx, src, usage.New(), newResolver(), o)
+			done := runAsyncLogging(ctx, src, usage.New(), newResolver(), o, slog.New(slog.NewTextHandler(&buf, nil)))
 			<-src.calls
 			cancel()
 			waitDone(t, done)

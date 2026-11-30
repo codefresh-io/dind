@@ -36,124 +36,84 @@ type Options struct {
 	PodStart time.Time
 	// Covered is the time up to which the usage log already holds every use:
 	// the last write of a state file this pod wrote, otherwise PodStart.
-	Covered time.Time
-	Retry   time.Duration
-	Now     func() time.Time
+	Covered       time.Time
+	RetryInterval time.Duration
 	// Ready is called once, after the catch-up.
-	Ready  func()
-	Wake   func()
-	Logger *slog.Logger
+	Ready func()
+	// Wake is called when an event may have created eviction candidates.
+	Wake func()
 }
 
-// Apply records one event in the log. wake is true when the event may have created
-// eviction candidates: container "die" or "destroy".
-func Apply(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event) (wake bool, err error) {
-	switch ev.Type {
-	case "container":
-		switch ev.Action {
-		case "create", "start":
-			id, err := containerImageID(ctx, r, ev)
-			if err != nil {
-				return false, err
-			}
-			l.TouchImage(id, ev.Time)
-		case "die", "destroy":
-			return true, nil
-		}
-	case "image":
-		switch ev.Action {
-		case "pull", "tag", "load", "import", "push", "save":
-			id, err := imageID(ctx, r, ev.ID)
-			if err != nil {
-				return false, err
-			}
-			l.TouchImage(id, ev.Time)
-		case "delete":
-			l.DropImage(ev.ID)
-		}
-	case "volume":
-		switch ev.Action {
-		case "create", "mount", "unmount":
-			l.TouchVolume(ev.ID, ev.Time)
-		case "destroy":
-			l.DropVolume(ev.ID)
-		}
-	}
-	return false, nil
+type Deps struct {
+	Source   Source
+	Resolver Resolver
+	Usage    *usage.Log
+	Logger   *slog.Logger
+	Now      func() time.Time
 }
 
-// A missed use lets a hot image be evicted, while a wrong touch only protects an image
-// a little longer, so any inspect failure (a container already gone, a timeout) falls
-// back to the image name the container was created from.
-func containerImageID(ctx context.Context, r Resolver, ev docker.Event) (string, error) {
-	id, err := r.ContainerImage(ctx, ev.ID)
-	if err == nil {
-		return id, nil
-	}
-	if ev.Image == "" {
-		return "", fmt.Errorf("resolve image of container %s: %w", ev.ID, err)
-	}
-	id, nameErr := imageID(ctx, r, ev.Image)
-	if nameErr != nil {
-		return "", fmt.Errorf("container %s: %w", ev.ID, errors.Join(err, nameErr))
-	}
-	return id, nil
+type Tracker struct {
+	podStart      time.Time
+	covered       time.Time
+	retryInterval time.Duration
+	ready         func()
+	wake          func()
+
+	source   Source
+	resolver Resolver
+	usage    *usage.Log
+	logger   *slog.Logger
+	now      func() time.Time
 }
 
-func imageID(ctx context.Context, r Resolver, ref string) (string, error) {
-	if strings.HasPrefix(ref, "sha256:") {
-		return ref, nil
+func New(options Options, deps Deps) *Tracker {
+	return &Tracker{
+		podStart:      options.PodStart,
+		covered:       options.Covered,
+		retryInterval: options.RetryInterval,
+		ready:         options.Ready,
+		wake:          options.Wake,
+		source:        deps.Source,
+		resolver:      deps.Resolver,
+		usage:         deps.Usage,
+		logger:        deps.Logger,
+		now:           deps.Now,
 	}
-	id, err := r.ImageID(ctx, ref)
-	if err != nil {
-		return "", fmt.Errorf("resolve image %s: %w", ref, err)
-	}
-	return id, nil
 }
 
 // Run replays every event since the pod start before it calls Ready, retrying
 // until a replay completes, so that no removal decides on a log that misses a
 // use made in this pod. It then follows the live streams from the end of the
 // replay, reconnecting after errors, until ctx is done.
-func Run(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) {
-	since, ok := catchUp(ctx, src, l, r, o)
+func (tracker *Tracker) Run(ctx context.Context) {
+	since, ok := tracker.catchUp(ctx)
 	if !ok {
 		return
 	}
-	o.Ready()
+	tracker.ready()
 	var streams sync.WaitGroup
 	for _, types := range liveStreams {
-		streams.Go(func() { follow(ctx, src, l, r, o, since, types) })
+		streams.Go(func() { tracker.follow(ctx, since, types) })
 	}
 	streams.Wait()
 }
 
-func follow(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options, since time.Time, types []string) {
-	logger := o.Logger.With("events", strings.Join(types, ","))
-	for ctx.Err() == nil {
-		since = consume(ctx, src, l, r, o.Wake, since, logger, types)
-		if !wait(ctx, o.Retry) {
-			return
-		}
-	}
-}
-
-func catchUp(ctx context.Context, src Source, l *usage.Log, r Resolver, o Options) (time.Time, bool) {
+func (tracker *Tracker) catchUp(ctx context.Context) (time.Time, bool) {
 	for {
-		until := o.Now()
-		events, err := src.Replay(ctx, o.PodStart, until)
+		until := tracker.now()
+		events, err := tracker.source.Replay(ctx, tracker.podStart, until)
 		if err == nil {
-			for _, ev := range events {
-				record(ctx, l, r, ev, o.Logger)
+			for _, event := range events {
+				tracker.record(ctx, event, tracker.logger)
 			}
-			warnIfWindowLost(events, o)
+			tracker.warnIfWindowLost(events)
 			return until, true
 		}
 		if ctx.Err() != nil {
 			return time.Time{}, false
 		}
-		o.Logger.Warn("cannot replay the events since the pod start; retrying", "error", err)
-		if !wait(ctx, o.Retry) {
+		tracker.logger.Warn("cannot replay the events since the pod start; retrying", "error", err)
+		if !wait(ctx, tracker.retryInterval) {
 			return time.Time{}, false
 		}
 	}
@@ -161,47 +121,40 @@ func catchUp(ctx context.Context, src Source, l *usage.Log, r Resolver, o Option
 
 // warnIfWindowLost warns when a replay filled Docker's buffer and starts after
 // the time the log covers: the events in between are gone.
-func warnIfWindowLost(events []docker.Event, o Options) {
+func (tracker *Tracker) warnIfWindowLost(events []docker.Event) {
 	if len(events) < dockerEventBuffer {
 		return
 	}
 	oldest := events[0].Time
-	for _, ev := range events[1:] {
-		if ev.Time.Before(oldest) {
-			oldest = ev.Time
+	for _, event := range events[1:] {
+		if event.Time.Before(oldest) {
+			oldest = event.Time
 		}
 	}
-	if !oldest.After(o.Covered) {
+	if !oldest.After(tracker.covered) {
 		return
 	}
-	o.Logger.Warn("events between covered and oldest_replayed were not replayed; items used only then may be treated as cache from before this build",
-		"covered", o.Covered.UTC().Format(time.RFC3339Nano),
+	tracker.logger.Warn("events between covered and oldest_replayed were not replayed; items used only then may be treated as cache from before this build",
+		"covered", tracker.covered.UTC().Format(time.RFC3339Nano),
 		"oldest_replayed", oldest.UTC().Format(time.RFC3339Nano))
 }
 
-func wait(ctx context.Context, d time.Duration) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
+func (tracker *Tracker) follow(ctx context.Context, since time.Time, types []string) {
+	logger := tracker.logger.With("events", strings.Join(types, ","))
+	for ctx.Err() == nil {
+		since = tracker.consume(ctx, since, types, logger)
+		if !wait(ctx, tracker.retryInterval) {
+			return
+		}
 	}
 }
 
-func record(ctx context.Context, l *usage.Log, r Resolver, ev docker.Event, logger *slog.Logger) bool {
-	wake, err := Apply(ctx, l, r, ev)
-	if err != nil {
-		logger.Warn("event not recorded", "type", ev.Type, "action", ev.Action, "id", ev.ID, "error", err)
-	}
-	return wake
-}
-
-func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake func(), since time.Time, logger *slog.Logger, types []string) time.Time {
+// consume applies one live stream until it breaks and returns the time of
+// the last event it applied, from which the next connection continues.
+func (tracker *Tracker) consume(ctx context.Context, since time.Time, types []string, logger *slog.Logger) time.Time {
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	events, errs := src.Events(streamCtx, since, types...)
+	events, errs := tracker.source.Events(streamCtx, since, types...)
 	for {
 		select {
 		case <-ctx.Done():
@@ -213,7 +166,7 @@ func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake fun
 				logger.Warn("event stream ended")
 			}
 			return since
-		case ev, ok := <-events:
+		case event, ok := <-events:
 			if !ok {
 				select {
 				case err := <-errs:
@@ -226,13 +179,98 @@ func consume(ctx context.Context, src Source, l *usage.Log, r Resolver, wake fun
 				logger.Warn("event stream ended")
 				return since
 			}
-			w := record(ctx, l, r, ev, logger)
-			if ev.Time.After(since) {
-				since = ev.Time
+			shouldWake := tracker.record(ctx, event, logger)
+			if event.Time.After(since) {
+				since = event.Time
 			}
-			if w && wake != nil {
-				wake()
+			if shouldWake && tracker.wake != nil {
+				tracker.wake()
 			}
 		}
+	}
+}
+
+func (tracker *Tracker) record(ctx context.Context, event docker.Event, logger *slog.Logger) (shouldWake bool) {
+	shouldWake, err := tracker.apply(ctx, event)
+	if err != nil {
+		logger.Warn("event not recorded", "type", event.Type, "action", event.Action, "id", event.ID, "error", err)
+	}
+	return shouldWake
+}
+
+// apply records one event in the usage log. shouldWake is true when the
+// event may have created eviction candidates: container "die" or "destroy".
+func (tracker *Tracker) apply(ctx context.Context, event docker.Event) (shouldWake bool, err error) {
+	switch event.Type {
+	case "container":
+		switch event.Action {
+		case "create", "start":
+			id, err := tracker.containerImageID(ctx, event)
+			if err != nil {
+				return false, err
+			}
+			tracker.usage.TouchImage(id, event.Time)
+		case "die", "destroy":
+			return true, nil
+		}
+	case "image":
+		switch event.Action {
+		case "pull", "tag", "load", "import", "push", "save":
+			id, err := tracker.imageID(ctx, event.ID)
+			if err != nil {
+				return false, err
+			}
+			tracker.usage.TouchImage(id, event.Time)
+		case "delete":
+			tracker.usage.DropImage(event.ID)
+		}
+	case "volume":
+		switch event.Action {
+		case "create", "mount", "unmount":
+			tracker.usage.TouchVolume(event.ID, event.Time)
+		case "destroy":
+			tracker.usage.DropVolume(event.ID)
+		}
+	}
+	return false, nil
+}
+
+// A missed use lets a hot image be evicted, while a wrong touch only protects an image
+// a little longer, so any inspect failure (a container already gone, a timeout) falls
+// back to the image name the container was created from.
+func (tracker *Tracker) containerImageID(ctx context.Context, event docker.Event) (string, error) {
+	id, err := tracker.resolver.ContainerImage(ctx, event.ID)
+	if err == nil {
+		return id, nil
+	}
+	if event.Image == "" {
+		return "", fmt.Errorf("resolve image of container %s: %w", event.ID, err)
+	}
+	id, nameErr := tracker.imageID(ctx, event.Image)
+	if nameErr != nil {
+		return "", fmt.Errorf("container %s: %w", event.ID, errors.Join(err, nameErr))
+	}
+	return id, nil
+}
+
+func (tracker *Tracker) imageID(ctx context.Context, ref string) (string, error) {
+	if strings.HasPrefix(ref, "sha256:") {
+		return ref, nil
+	}
+	id, err := tracker.resolver.ImageID(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("resolve image %s: %w", ref, err)
+	}
+	return id, nil
+}
+
+func wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }

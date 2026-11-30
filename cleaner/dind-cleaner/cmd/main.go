@@ -228,15 +228,19 @@ func runCommand(args []string, getenv func(string) string, stdout io.Writer, log
 		covered = meta.Written
 	}
 	track := func(ready func()) {
-		tracker.Run(ctx, client, log, client, tracker.Options{
-			PodStart: podStart,
-			Covered:  covered,
-			Retry:    cfg.EventsRetryInterval,
-			Now:      time.Now,
-			Ready:    ready,
-			Wake:     m.Wake,
+		tracker.New(tracker.Options{
+			PodStart:      podStart,
+			Covered:       covered,
+			RetryInterval: cfg.EventsRetryInterval,
+			Ready:         ready,
+			Wake:          m.Wake,
+		}, tracker.Deps{
+			Source:   client,
+			Resolver: client,
+			Usage:    log,
 			Logger:   logger,
-		})
+			Now:      time.Now,
+		}).Run(ctx)
 	}
 	ticker := time.NewTicker(cfg.CheckInterval)
 	defer ticker.Stop()
