@@ -1,0 +1,48 @@
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 15,31-32,73,77-78,83,87-88,209,220-221,223-224,235-236,296,300-301,306,328,332-333,339-340,360,364-365,367-368,388,395-396,399-400,412-413,419-420
+  s_f03e2b02bb7f6c::t_3da26f2746611e 338,375,406
+  s_f03e2b02bb7f6c::t_11c9ecb147d222 231,252-253,280-281
+cleaner/dind-cleaner/cmd/main_test.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 75-76
+cleaner/dind-cleaner/internal/config/levels.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 17-21,27-31,128,130-132
+cleaner/dind-cleaner/cmd/main.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 88-89,107-108,119,173-174,192
+cleaner/dind-cleaner/internal/docker/docker.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 36-40
+cleaner/dind-cleaner/internal/config/config.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 13-31,43-45,67-77,81
+cleaner/dind-cleaner/internal/report/report.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 51-58,62-70,84-87
+cleaner/dind-cleaner/internal/policy/pressure.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 9-12
+cleaner/dind-cleaner/internal/inventory/inventory.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 30-34
+cleaner/dind-cleaner/internal/usage/usage.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 29-30
+cleaner/dind-cleaner/internal/policy/policy.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 65-72
+cleaner/dind-cleaner/internal/disk/disk.go
+  s_f03e2b02bb7f6c::t_0373c58e23fdf9 9-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "afd62411750d8f64a0b51ee762af913de3c9ecf0",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
