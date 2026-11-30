@@ -11,5 +11,5 @@ See [dind-cleaner/README.md](dind-cleaner/README.md) for how it works, the confi
 Run these from the repository root.
 
 - `make test` runs the unit tests.
-- `make facts` builds the image and runs the tests that confirm the Docker behaviour the cleaner relies on.
+- `make docker-behaviour` builds the image and runs the Docker behaviour tests. They check what the cleaner relies on in Docker and BuildKit, with the cleaner off.
 - `make integration` builds the image and runs all integration tests. They need a Docker engine that allows privileged containers and take about ten minutes.

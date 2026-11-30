@@ -310,10 +310,10 @@ The Go module is in `dind-cleaner`, next to this file. Run these from the reposi
 |---|---|
 | `make test` | `go vet` and the unit tests with the race detector. |
 | `make lint` | `golangci-lint` with the module's `.golangci.yml`, over the unit and the integration tests' code. It needs `golangci-lint` 2 built with the Go version in `go.mod` or newer. |
-| `make facts` | Builds the image and runs the tests that confirm the Docker behaviour the design relies on. |
-| `make integration` | Builds the image and runs every integration test, including the fact tests. |
+| `make docker-behaviour` | Builds the image and runs the Docker behaviour tests. They check what the design relies on in Docker and BuildKit, with the cleaner off. |
+| `make integration` | Builds the image and runs every integration test, including the Docker behaviour tests. |
 
-Prerequisites for `make facts` and `make integration`:
+Prerequisites for `make docker-behaviour` and `make integration`:
 
 - a Docker engine that allows privileged containers;
 - `docker buildx` on the host CLI;

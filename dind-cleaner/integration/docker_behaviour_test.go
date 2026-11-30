@@ -25,7 +25,7 @@ var cleanerOff = map[string]string{"CLEANER_DISABLED": "true"}
 
 var anonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func startFactPod(t *testing.T) (*Pod, string) {
+func startPodWithoutCleaner(t *testing.T) (*Pod, string) {
 	t.Helper()
 	pod := NewEnv(t).StartPod(t, PodOptions{Env: cleanerOff})
 	return pod, pod.SeedBusybox()
@@ -35,9 +35,9 @@ func apiTime(t time.Time) string {
 	return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond())
 }
 
-func TestFactEventStream(t *testing.T) {
+func TestDockerEventStream(t *testing.T) {
 	start := time.Now()
-	pod, busybox := startFactPod(t)
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	pod.MustDocker("rmi", busyboxImage, busybox)
 
@@ -182,8 +182,8 @@ func TestFactEventStream(t *testing.T) {
 	}
 }
 
-func TestFactRegistryDigest(t *testing.T) {
-	pod, busybox := startFactPod(t)
+func TestDockerRegistryDigest(t *testing.T) {
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	digests := func(ref string) []string {
 		t.Helper()
@@ -235,8 +235,8 @@ func TestFactRegistryDigest(t *testing.T) {
 	}
 }
 
-func TestFactBuildCachePruneUntil(t *testing.T) {
-	pod, busybox := startFactPod(t)
+func TestDockerBuildCachePruneUntil(t *testing.T) {
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	for n := 1; n <= 3; n++ {
 		if n > 1 {
@@ -306,12 +306,12 @@ func TestFactBuildCachePruneUntil(t *testing.T) {
 	}
 }
 
-// TestFactBuildCacheChain checks what tier 1 assumes about a chain of build
+// TestDockerBuildCacheChain checks what tier 1 assumes about a chain of build
 // steps: a record listed as an unused, unshared regular record last used
 // before a bound is deleted by a prune with that bound, also when a later
 // build used only the end of its chain.
-func TestFactBuildCacheChain(t *testing.T) {
-	pod, busybox := startFactPod(t)
+func TestDockerBuildCacheChain(t *testing.T) {
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	chain := func(steps int) string {
 		var builder strings.Builder
@@ -367,8 +367,8 @@ func TestFactBuildCacheChain(t *testing.T) {
 	}
 }
 
-func TestFactBuildCachePruneBound(t *testing.T) {
-	pod, busybox := startFactPod(t)
+func TestDockerBuildCachePruneBound(t *testing.T) {
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	for n := 1; n <= 6; n++ {
 		if n > 1 {
@@ -408,7 +408,7 @@ func TestFactBuildCachePruneBound(t *testing.T) {
 	}
 }
 
-func TestFactLowSpaceRuleInert(t *testing.T) {
+func TestDockerLowSpaceRuleInert(t *testing.T) {
 	env := NewEnv(t)
 	probe := env.StartPod(t, PodOptions{Env: cleanerOff})
 	_, total := probe.Disk()
@@ -601,10 +601,10 @@ func (log *eventLog) dump(from int) string {
 	return builder.String()
 }
 
-// TestFactBuildKitBaseImage pins what the usage log can see of an image used
+// TestDockerBuildKitBaseImage pins what the usage log can see of an image used
 // only as the FROM base of a BuildKit build, and what evicting it costs.
-func TestFactBuildKitBaseImage(t *testing.T) {
-	pod, busybox := startFactPod(t)
+func TestDockerBuildKitBaseImage(t *testing.T) {
+	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
 	pod.MustDocker("rmi", busyboxImage, busybox)
 	pod.MustDocker("pull", busybox)
