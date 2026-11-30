@@ -50,7 +50,7 @@ func (manager *Manager) removeLeftovers(ctx context.Context, snap inventory.Snap
 		if ctx.Err() != nil {
 			return
 		}
-		if err := manager.evict(ctx, leftover, 0, report.Leftover, skipped); err != nil {
+		if err := manager.evict(ctx, leftover, report.Leftover, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			return
 		}

@@ -73,7 +73,7 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 		res.input = in
 
 		c, ok := first(policy.Tier1(in, p.PruneBytes), skipped)
-		tier, reason := 1, report.BelowMinFree
+		reason := report.BelowMinFree
 		if !ok {
 			if !tier2 {
 				if !p.BelowEmergency {
@@ -87,9 +87,9 @@ func (manager *Manager) pass(ctx context.Context) passResult {
 				res.outcome = exhausted
 				return res
 			}
-			tier, reason = 2, report.Emergency
+			reason = report.Emergency
 		}
-		if err := manager.evict(ctx, c, tier, reason, skipped); err != nil {
+		if err := manager.evict(ctx, c, reason, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			res.outcome = failed
 			return res
@@ -135,7 +135,7 @@ func first(cands []policy.Candidate, skipped map[policy.Key]bool) (policy.Candid
 // of the pass, so an object Docker reports removed but keeps listing cannot
 // make the pass spin. The one exception is a build-cache batch whose prune
 // deleted records. The returned error means free space could not be read.
-func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int, reason report.Reason, skipped map[policy.Key]bool) error {
+func (manager *Manager) evict(ctx context.Context, c policy.Candidate, reason report.Reason, skipped map[policy.Key]bool) error {
 	before, err := manager.readDisk()
 	if err != nil {
 		return err
@@ -145,7 +145,6 @@ func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int,
 		ID:         evictionID(c),
 		Tags:       c.Tags,
 		LastUsed:   c.LastUsed,
-		Tier:       tier,
 		Reason:     reason,
 		FreeBefore: before.FreeBytes,
 		FreeAfter:  before.FreeBytes,
@@ -177,10 +176,10 @@ func (manager *Manager) evict(ctx context.Context, c policy.Candidate, tier int,
 	}
 	e.FreedBytes = e.FreeAfter - e.FreeBefore
 	manager.reporter.Evicted(e)
-	t := manager.totals[tier]
-	t.Count++
-	t.FreedBytes += e.FreedBytes
-	manager.totals[tier] = t
+	totals := manager.totals[reason.Tier()]
+	totals.Count++
+	totals.FreedBytes += e.FreedBytes
+	manager.totals[reason.Tier()] = totals
 	switch c.Kind {
 	case policy.Image:
 		manager.usage.DropImage(c.ID)

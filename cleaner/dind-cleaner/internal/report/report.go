@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,32 @@ const (
 	Leftover     Reason = "leftover"
 )
 
+// Tier is the stage of eviction, in the order of the harm it can do. The
+// logs show it as a number.
+type Tier int
+
+const (
+	TierStartup Tier = iota
+	TierNormal
+	TierEmergency
+)
+
+var tiers = []Tier{TierStartup, TierNormal, TierEmergency}
+
+func (t Tier) String() string {
+	return strconv.Itoa(int(t))
+}
+
+func (r Reason) Tier() Tier {
+	switch r {
+	case Leftover:
+		return TierStartup
+	case Emergency:
+		return TierEmergency
+	}
+	return TierNormal
+}
+
 type StartSummary struct {
 	Disk                               disk.Stat
 	Levels                             config.Thresholds
@@ -32,7 +59,6 @@ type Eviction struct {
 	Kind, ID                          string
 	Tags                              []string
 	LastUsed                          time.Time
-	Tier                              int
 	Reason                            Reason
 	FreedBytes, FreeBefore, FreeAfter int64
 	DryRun                            bool
@@ -49,7 +75,7 @@ type Totals struct {
 }
 
 type EndSummary struct {
-	Tiers                                  map[int]Totals
+	Tiers                                  map[Tier]Totals
 	ContainersRemoved, ExportImagesRemoved int
 	FreeBytes                              int64
 }
@@ -101,7 +127,7 @@ func (r *logReporter) Evicted(e Eviction) {
 	}
 	attrs = append(attrs,
 		slog.String("last_used", e.LastUsed.UTC().Format(time.RFC3339Nano)),
-		slog.Int("tier", e.Tier),
+		slog.Int("tier", int(e.Reason.Tier())),
 		slog.String("reason", string(e.Reason)),
 		slog.Int64("freed_bytes_approx", e.FreedBytes),
 		slog.Int64("free_before_bytes", e.FreeBefore),
@@ -124,12 +150,12 @@ func (r *logReporter) NothingLeft(n NothingLeft) {
 
 func (r *logReporter) Finished(s EndSummary) {
 	attrs := make([]slog.Attr, 0, 9)
-	for tier := 0; tier <= 2; tier++ {
-		t := s.Tiers[tier]
-		prefix := "tier" + string(rune('0'+tier))
+	for _, tier := range tiers {
+		totals := s.Tiers[tier]
+		prefix := "tier" + tier.String()
 		attrs = append(attrs,
-			slog.Int(prefix+"_evictions", t.Count),
-			slog.Int64(prefix+"_freed_bytes_approx", t.FreedBytes),
+			slog.Int(prefix+"_evictions", totals.Count),
+			slog.Int64(prefix+"_freed_bytes_approx", totals.FreedBytes),
 		)
 	}
 	attrs = append(attrs,

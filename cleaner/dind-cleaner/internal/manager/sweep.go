@@ -29,7 +29,7 @@ func (manager *Manager) sweep(ctx context.Context, now time.Time) {
 		if !ok {
 			return
 		}
-		if err := manager.evict(ctx, c, 1, report.AgeLimit, skipped); err != nil {
+		if err := manager.evict(ctx, c, report.AgeLimit, skipped); err != nil {
 			manager.logger.Error("cannot read free space", "error", err)
 			return
 		}

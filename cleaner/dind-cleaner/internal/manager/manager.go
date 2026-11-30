@@ -58,7 +58,7 @@ type Manager struct {
 	lastSweep     time.Time
 	lastSaveTried time.Time
 
-	totals map[int]report.Totals
+	totals map[report.Tier]report.Totals
 }
 
 func New(options Options, deps Deps) *Manager {
@@ -74,7 +74,7 @@ func New(options Options, deps Deps) *Manager {
 		reporter:   deps.Reporter,
 		logger:     deps.Logger,
 		now:        deps.Now,
-		totals:     map[int]report.Totals{},
+		totals:     map[report.Tier]report.Totals{},
 	}
 }
 

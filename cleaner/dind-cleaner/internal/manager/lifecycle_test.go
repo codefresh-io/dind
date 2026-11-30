@@ -72,8 +72,8 @@ func TestStartupRemovesLeftoverContainers(t *testing.T) {
 		t.Fatal("no eviction reported")
 	}
 	got := rec.evicted[0]
-	if got.Kind != "container" || got.ID != "Old" || got.Tier != 0 || got.Reason != report.Leftover {
-		t.Errorf("evicted[0] = %+v, want container Old, tier 0, reason %q", got, report.Leftover)
+	if got.Kind != "container" || got.ID != "Old" || got.Reason != report.Leftover {
+		t.Errorf("evicted[0] = %+v, want container Old, reason %q", got, report.Leftover)
 	}
 }
 
@@ -191,8 +191,8 @@ func TestAgeSweep(t *testing.T) {
 		startup(t, m, usage.Meta{})
 
 		wantRemovals(t, f, "rm-image:A")
-		if got := rec.evicted[0]; got.Reason != report.AgeLimit || got.Tier != 1 {
-			t.Errorf("evicted[0] tier %d reason %q, want tier 1 reason %q", got.Tier, got.Reason, report.AgeLimit)
+		if got := rec.evicted[0]; got.Reason != report.AgeLimit {
+			t.Errorf("evicted[0] reason %q, want %q", got.Reason, report.AgeLimit)
 		}
 
 		addImage(m, f, "C", T0.Add(-80*time.Hour), 10)
@@ -396,8 +396,8 @@ func TestShutdown(t *testing.T) {
 		t.Fatalf("finished reported %d times, want 1", len(rec.finished))
 	}
 	got := rec.finished[0]
-	if want := (report.Totals{Count: 1, FreedBytes: 60}); got.Tiers[1] != want {
-		t.Errorf("finished[0].Tiers[1] = %+v, want %+v", got.Tiers[1], want)
+	if want := (report.Totals{Count: 1, FreedBytes: 60}); got.Tiers[report.TierNormal] != want {
+		t.Errorf("finished[0].Tiers[TierNormal] = %+v, want %+v", got.Tiers[report.TierNormal], want)
 	}
 	if got.FreeBytes != f.disk.stat.FreeBytes {
 		t.Errorf("finished[0].FreeBytes = %d, want %d", got.FreeBytes, f.disk.stat.FreeBytes)

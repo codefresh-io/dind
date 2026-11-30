@@ -89,7 +89,7 @@ func TestPassEvictsOldestUntilTarget(t *testing.T) {
 
 	wantRemovals(t, f, "rm-image:A", "rm-image:B")
 	want := report.Eviction{
-		Kind: "image", ID: "A", LastUsed: at(-50), Tier: 1, Reason: report.BelowMinFree,
+		Kind: "image", ID: "A", LastUsed: at(-50), Reason: report.BelowMinFree,
 		FreedBytes: 60, FreeBefore: 150, FreeAfter: 210,
 	}
 	if !reflect.DeepEqual(rec.evicted[0], want) {
@@ -294,8 +294,8 @@ func TestTier2UnlocksOnlyBelowEmergency(t *testing.T) {
 	tick(m, clk, 1)
 	wantRemovals(t, f, "rm-image:P")
 	got := rec.evicted[0]
-	if got.Tier != 2 || got.Reason != report.Emergency {
-		t.Errorf("evicted[0] tier %d reason %q, want tier 2 reason %q", got.Tier, got.Reason, report.Emergency)
+	if got.Reason != report.Emergency {
+		t.Errorf("evicted[0] reason %q, want %q", got.Reason, report.Emergency)
 	}
 	if got.FreeAfter != 170 {
 		t.Errorf("evicted[0].FreeAfter = %d, want 170", got.FreeAfter)
