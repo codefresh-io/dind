@@ -408,7 +408,7 @@ func TestFactBuildCachePruneBound(t *testing.T) {
 	}
 }
 
-func TestFactBackstopInert(t *testing.T) {
+func TestFactLowSpaceRuleInert(t *testing.T) {
 	env := NewEnv(t)
 	probe := env.StartPod(t, PodOptions{Env: cleanerOff})
 	_, total := probe.Disk()
@@ -456,7 +456,7 @@ func TestFactBackstopInert(t *testing.T) {
 		ballastMiB, freeAfter, total, freeAfter+pod.Reserved(), level)
 	pod.BuildKit(blobDockerfile(busybox, 5, 1), "--output", "type=cacheonly")
 	built := time.Now()
-	Eventually(t, 150*time.Second, "backstop removes build cache", func() bool {
+	Eventually(t, 150*time.Second, "the low-space rule removes build cache", func() bool {
 		listed := ids(pod.BuildCache())
 		for _, id := range unused {
 			if !listed[id] {

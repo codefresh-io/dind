@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	effectiveDaemonJSON = "/run/dind-cleaner/daemon.json"
+	generatedDaemonJSON = "/run/dind-cleaner/daemon.json"
 	mountedDaemonJSON   = "/etc/docker/daemon.json"
 	statDir             = "/var/lib/docker/dind-volume"
 	cleanerStartedMsg   = `msg="cleaner started"`
@@ -67,13 +67,13 @@ func cleanerPodStart(t *testing.T, pod *Pod) string {
 	return ""
 }
 
-func TestScenarioEffectiveDaemonConfig(t *testing.T) {
+func TestScenarioGeneratedDaemonConfig(t *testing.T) {
 	env := NewEnv(t)
 	pod := env.StartPod(t, PodOptions{})
 	waitCleanerStarted(t, pod)
 
-	data := pod.Exec("cat", effectiveDaemonJSON)
-	var effective struct {
+	data := pod.Exec("cat", generatedDaemonJSON)
+	var generated struct {
 		Builder struct {
 			GC struct {
 				Policy []struct {
@@ -84,13 +84,13 @@ func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 			} `json:"gc"`
 		} `json:"builder"`
 	}
-	if err := json.Unmarshal([]byte(data), &effective); err != nil {
-		t.Fatalf("decoding %s: %v\n%s", effectiveDaemonJSON, err, data)
+	if err := json.Unmarshal([]byte(data), &generated); err != nil {
+		t.Fatalf("decoding %s: %v\n%s", generatedDaemonJSON, err, data)
 	}
-	if len(effective.Builder.GC.Policy) == 0 {
-		t.Fatalf("%s has no builder.gc.policy:\n%s", effectiveDaemonJSON, data)
+	if len(generated.Builder.GC.Policy) == 0 {
+		t.Fatalf("%s has no builder.gc.policy:\n%s", generatedDaemonJSON, data)
 	}
-	rule := effective.Builder.GC.Policy[0]
+	rule := generated.Builder.GC.Policy[0]
 	_, total := pod.Disk()
 	wantMinFree := total/20 + pod.Reserved()
 	if !rule.All {
@@ -110,8 +110,8 @@ func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 	checkBytes("minFreeSpace", rule.MinFreeSpace, wantMinFree)
 	checkBytes("maxUsedSpace", rule.MaxUsedSpace, total)
 
-	if args := dockerdArgs(t, pod); !strings.Contains(args, "--config-file "+effectiveDaemonJSON) {
-		t.Errorf("dockerd does not use %s: %s", effectiveDaemonJSON, args)
+	if args := dockerdArgs(t, pod); !strings.Contains(args, "--config-file "+generatedDaemonJSON) {
+		t.Errorf("dockerd does not use %s: %s", generatedDaemonJSON, args)
 	}
 	if mounted := pod.Exec("cat", mountedDaemonJSON); mounted != DefaultDaemonJSON {
 		t.Errorf("%s changed:\n got %s\nwant %s", mountedDaemonJSON, mounted, DefaultDaemonJSON)
@@ -125,8 +125,8 @@ func TestScenarioEffectiveDaemonConfig(t *testing.T) {
 
 	daemonJSON := strings.TrimSuffix(DefaultDaemonJSON, "}") + `,"builder":{"gc":{"enabled":false}}}`
 	pod2 := env.StartPod(t, PodOptions{DaemonJSON: daemonJSON})
-	if got := pod2.Exec("cat", effectiveDaemonJSON); got != daemonJSON {
-		t.Errorf("with the customer's GC rules, %s differs from the input:\n got %s\nwant %s", effectiveDaemonJSON, got, daemonJSON)
+	if got := pod2.Exec("cat", generatedDaemonJSON); got != daemonJSON {
+		t.Errorf("with the customer's GC rules, %s differs from the input:\n got %s\nwant %s", generatedDaemonJSON, got, daemonJSON)
 	}
 }
 
@@ -140,8 +140,8 @@ func TestScenarioDisabled(t *testing.T) {
 		if args := dockerdArgs(t, pod); !strings.Contains(args, "--config-file "+mountedDaemonJSON) {
 			t.Errorf("env %v: dockerd does not use %s: %s", podEnv, mountedDaemonJSON, args)
 		}
-		if pod.Exists(effectiveDaemonJSON) {
-			t.Errorf("env %v: %s exists:\n%s", podEnv, effectiveDaemonJSON, pod.Exec("cat", effectiveDaemonJSON))
+		if pod.Exists(generatedDaemonJSON) {
+			t.Errorf("env %v: %s exists:\n%s", podEnv, generatedDaemonJSON, pod.Exec("cat", generatedDaemonJSON))
 		}
 		if logs := pod.Logs(); strings.Contains(logs, "restarting") {
 			t.Errorf("env %v: the disabled cleaner was restarted:\n%s", podEnv, logs)
@@ -165,8 +165,8 @@ func TestScenarioImagesLibWithoutALibrary(t *testing.T) {
 	if args := cleanerArgs(pod); !strings.Contains(args, "--data-root /var/lib/docker ") {
 		t.Errorf("the cleaner does not run on the data root dockerd uses: %s", args)
 	}
-	if args := dockerdArgs(t, pod); strings.Contains(args, "--data-root") || !strings.Contains(args, "--config-file "+effectiveDaemonJSON) {
-		t.Errorf("dockerd must run on its default root with %s: %s", effectiveDaemonJSON, args)
+	if args := dockerdArgs(t, pod); strings.Contains(args, "--data-root") || !strings.Contains(args, "--config-file "+generatedDaemonJSON) {
+		t.Errorf("dockerd must run on its default root with %s: %s", generatedDaemonJSON, args)
 	}
 	if logs := pod.Logs(); strings.Contains(logs, "restarting") || strings.Contains(logs, "cannot read the data root") {
 		t.Errorf("the cleaner failed on the data root:\n%s", logs)

@@ -2,7 +2,7 @@
 
 ## Cleaner
 
-The image runs `dind-cleaner`, a space manager for the Docker data root. It keeps free space above a level you set by removing the least recently used images, volumes and build cache, and only when space is needed. It also writes the `dockerd` config with a BuildKit garbage collection backstop, and cleans up when the pod stops.
+The image runs `dind-cleaner`, a space manager for the Docker data root. It keeps free space above a level you set by removing the least recently used images, volumes and build cache, and only when space is needed. It also sets BuildKit's garbage collection to remove build cache only when the disk is nearly full, and cleans up when the pod stops.
 
 See [dind-cleaner/README.md](dind-cleaner/README.md) for how it works, the configuration variables and how to read its log.
 

@@ -206,16 +206,16 @@ if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; the
 fi
 echo "DOCKERD_PARAMS = ${DOCKERD_PARAMS}"
 DOCKERD_CONFIG_FILE=/etc/docker/daemon.json
-DOCKERD_EFFECTIVE_CONFIG_FILE=/run/dind-cleaner/daemon.json
-mkdir -p "$(dirname "${DOCKERD_EFFECTIVE_CONFIG_FILE}")"
-rm -f "${DOCKERD_EFFECTIVE_CONFIG_FILE}"
-if ! dind-cleaner daemon-config --input "${DOCKERD_CONFIG_FILE}" --output "${DOCKERD_EFFECTIVE_CONFIG_FILE}" --data-root "${DOCKERD_ACTUAL_DATA_ROOT}"; then
+DOCKERD_GENERATED_CONFIG_FILE=/run/dind-cleaner/daemon.json
+mkdir -p "$(dirname "${DOCKERD_GENERATED_CONFIG_FILE}")"
+rm -f "${DOCKERD_GENERATED_CONFIG_FILE}"
+if ! dind-cleaner daemon-config --input "${DOCKERD_CONFIG_FILE}" --output "${DOCKERD_GENERATED_CONFIG_FILE}" --data-root "${DOCKERD_ACTUAL_DATA_ROOT}"; then
   echo "dind-cleaner daemon-config failed, starting dockerd with ${DOCKERD_CONFIG_FILE}"
-elif [[ -f "${DOCKERD_EFFECTIVE_CONFIG_FILE}" ]]; then
-  if dockerd --validate --feature containerd-snapshotter=false --config-file "${DOCKERD_EFFECTIVE_CONFIG_FILE}" ${DOCKERD_PARAMS}; then
-    DOCKERD_CONFIG_FILE="${DOCKERD_EFFECTIVE_CONFIG_FILE}"
+elif [[ -f "${DOCKERD_GENERATED_CONFIG_FILE}" ]]; then
+  if dockerd --validate --feature containerd-snapshotter=false --config-file "${DOCKERD_GENERATED_CONFIG_FILE}" ${DOCKERD_PARAMS}; then
+    DOCKERD_CONFIG_FILE="${DOCKERD_GENERATED_CONFIG_FILE}"
   else
-    echo "dockerd rejected ${DOCKERD_EFFECTIVE_CONFIG_FILE}, starting dockerd with ${DOCKERD_CONFIG_FILE}"
+    echo "dockerd rejected ${DOCKERD_GENERATED_CONFIG_FILE}, starting dockerd with ${DOCKERD_CONFIG_FILE}"
   fi
 fi
 

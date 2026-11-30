@@ -44,7 +44,8 @@ const usageText = `Usage: dind-cleaner <command> [options]
 
 Commands:
   daemon-config --input <file> --output <file> --data-root <dir>
-      Write the effective dockerd config, with the BuildKit GC backstop.
+      Generate the daemon.json dockerd starts with: the mounted one plus the
+      BuildKit low-space GC rule.
   run --data-root <dir> --stat-dir <dir> --pod-start <unix seconds>
       Run the cleaner until SIGTERM or SIGINT. --pod-start is required.
 `
@@ -94,7 +95,7 @@ func logNotes(logger *slog.Logger, notes []string) {
 func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) int {
 	flags := newFlags("daemon-config", stdout)
 	input := flags.String("input", "/etc/docker/daemon.json", "daemon.json to read")
-	output := flags.String("output", "", "effective daemon.json to write")
+	output := flags.String("output", "", "generated daemon.json to write")
 	dataRoot := dataRootFlag(flags, getenv)
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -107,7 +108,7 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 	cfg, notes := config.Load(getenv)
 	logNotes(logger, notes)
 	if cfg.IsDisabled {
-		logger.Info("cleaner is disabled; no effective daemon.json written")
+		logger.Info("cleaner is disabled; no daemon.json generated")
 		return 0
 	}
 	stat, err := disk.Read(*dataRoot)
@@ -124,7 +125,7 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 	}
 	reserve, isMeasured := stat.RootReserve()
 	if !isMeasured {
-		logger.Warn("the data root has no available space, so its root reserve cannot be measured; the BuildKit GC backstop assumes at least 5% of the size",
+		logger.Warn("the data root has no available space, so its root reserve cannot be measured; the BuildKit low-space GC rule assumes at least 5% of the size",
 			"reserve_bytes", reserve)
 	}
 	out, gc, err := daemonconfig.Generate(daemonJSON, thresholds, stat.TotalBytes, reserve)
@@ -136,9 +137,9 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 	// credentials.
 	if cfg.IsDryRun {
 		if gc == nil {
-			logger.Info("dry run: the customer's GC rules stay in effect; no effective daemon.json written")
+			logger.Info("dry run: the customer's GC rules stay in effect; no daemon.json generated")
 		} else {
-			logger.Info("dry run: would add the BuildKit GC backstop; no effective daemon.json written", "builder_gc", string(gc))
+			logger.Info("dry run: would add the BuildKit low-space GC rule; no daemon.json generated", "builder_gc", string(gc))
 		}
 		return 0
 	}
@@ -149,7 +150,7 @@ func daemonConfigCommand(args []string, getenv func(string) string, stdout io.Wr
 	if gc == nil {
 		logger.Info("the customer's GC rules are in effect", "output", *output)
 	} else {
-		logger.Info("BuildKit GC backstop added", "output", *output, "builder_gc", string(gc))
+		logger.Info("BuildKit low-space GC rule added", "output", *output, "builder_gc", string(gc))
 	}
 	return 0
 }

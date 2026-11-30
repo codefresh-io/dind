@@ -449,10 +449,10 @@ func TestScenarioDryRun(t *testing.T) {
 	if args := dockerdArgs(t, second); !strings.Contains(args, "--config-file "+mountedDaemonJSON) {
 		t.Errorf("dockerd does not use %s under dry run: %s", mountedDaemonJSON, args)
 	}
-	if second.Exists(effectiveDaemonJSON) {
-		t.Errorf("%s exists under dry run:\n%s", effectiveDaemonJSON, second.Exec("cat", effectiveDaemonJSON))
+	if second.Exists(generatedDaemonJSON) {
+		t.Errorf("%s exists under dry run:\n%s", generatedDaemonJSON, second.Exec("cat", generatedDaemonJSON))
 	}
-	if logs := second.Logs(); !strings.Contains(logs, "would add the BuildKit GC backstop") || !strings.Contains(logs, "minFreeSpace") {
+	if logs := second.Logs(); !strings.Contains(logs, "would add the BuildKit low-space GC rule") || !strings.Contains(logs, "minFreeSpace") {
 		t.Errorf("the log does not show the builder.gc section a real run would add:\n%s", logs)
 	}
 	if !second.Exists(oldFile) {
@@ -460,7 +460,7 @@ func TestScenarioDryRun(t *testing.T) {
 	}
 }
 
-func TestScenarioBackstopStaysInert(t *testing.T) {
+func TestScenarioLowSpaceRuleStaysInert(t *testing.T) {
 	pod := NewEnv(t).StartPod(t, PodOptions{})
 	saveLogsOnFailure(t, pod)
 	busybox := pod.SeedBusybox()

@@ -29,7 +29,7 @@ func wantGC(minFree string) map[string]any {
 	}
 }
 
-func TestGenerateAddsBackstop(t *testing.T) {
+func TestGenerateAddsLowSpaceRule(t *testing.T) {
 	input := `{"hosts":["unix:///var/run/docker.sock"],"builder":{"entitlements":{"network-host":true}}}`
 	out, gc, err := Generate([]byte(input), thresholds, 1000, 30)
 	if err != nil {

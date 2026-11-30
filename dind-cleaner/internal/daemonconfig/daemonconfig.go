@@ -20,9 +20,9 @@ type gcConfig struct {
 	Policy  []gcRule `json:"policy"`
 }
 
-// Generate returns the effective daemon.json and the builder.gc section it
-// added. The section is nil when the input has its own, which is then kept
-// unchanged. dockerd matches the builder and gc keys case-insensitively, so
+// Generate returns the daemon.json for dockerd to start with and the
+// builder.gc section it added. The section is nil when the input has its own,
+// which is then kept unchanged. dockerd matches the builder and gc keys case-insensitively, so
 // the lookup does too. The reserve is added to minFreeSpace because BuildKit
 // counts the root reserve as free space while the cleaner's thresholds are on
 // the df basis.

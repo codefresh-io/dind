@@ -110,7 +110,7 @@ func TestDaemonConfigCommand(t *testing.T) {
 		t.Fatalf("daemon-config in dry run = %d, want 0\n%s", code, stdout.String())
 	}
 	assertMissing(t, out, "dry run")
-	for _, want := range []string{"would add the BuildKit GC backstop", "minFreeSpace", rule.MinFreeSpace} {
+	for _, want := range []string{"would add the BuildKit low-space GC rule", "minFreeSpace", rule.MinFreeSpace} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("dry-run stdout does not contain %q:\n%s", want, stdout.String())
 		}

@@ -10,7 +10,7 @@ Build cache, images and volumes are not cleaned on separate timers. A pipeline t
 
 `run.sh` calls the binary twice.
 
-1. `dind-cleaner daemon-config` runs before `dockerd`. It reads `/etc/docker/daemon.json` and writes the effective config to `/run/dind-cleaner/daemon.json`. `run.sh` checks that file with `dockerd --validate`, and `dockerd` starts with `--config-file` pointing at it. If generation fails or `dockerd` rejects the file, `run.sh` logs it and `dockerd` starts with the original file. Startup is never blocked. See [BuildKit backstop](#buildkit-backstop).
+1. `dind-cleaner daemon-config` runs before `dockerd`. It reads `/etc/docker/daemon.json` and writes a generated copy, with the BuildKit low-space GC rule added, to `/run/dind-cleaner/daemon.json`. `run.sh` checks that file with `dockerd --validate`, and `dockerd` starts with `--config-file` pointing at it. If generation fails or `dockerd` rejects the file, `run.sh` logs it and `dockerd` starts with the mounted file. Startup is never blocked. See [BuildKit garbage collection](#buildkit-garbage-collection).
 2. `dind-cleaner run` starts in the background once `dockerd` answers. If it exits with a non-zero code while the pod is not terminating, `run.sh` starts it again after `CLEANER_RESTART_INTERVAL_SECONDS`. A restarted cleaner gets the same pod start time, so it keeps the same idea of "this build". `--pod-start` is required: without a valid value (a positive whole number of unix seconds) `dind-cleaner run` prints its usage, exits with code 2 and starts nothing. A disabled cleaner exits 0 whatever the flag. The cleaner takes the data root from `DOCKERD_DATA_ROOT` (default `/var/lib/docker`) and the stat directory from `DIND_VOLUME_STAT_DIR` (default `<data root>/dind-volume`); `run.sh` passes both as `--data-root` and `--stat-dir`. With `USE_DIND_IMAGES_LIB` it passes the data root `dockerd` really runs on: the library directory when one was moved into place, and the default root when none was available.
 
 When `CLEANER_DISABLED` is on, `daemon-config` writes no file and `run` logs that it is disabled and exits with code 0, so `run.sh` does not restart it. `dockerd` keeps Docker's default build cache garbage collection.
@@ -193,13 +193,13 @@ CLEANER_KEEP_IMAGES=alpine:*,quay.io/codefresh/*
 CLEANER_KEEP_VOLUMES=shared-cache,go-mod-*
 ```
 
-## BuildKit backstop
+## BuildKit garbage collection
 
-`dockerd` accepts build cache garbage collection settings only in its config file, and only as absolute sizes. `daemon-config` reads the mounted `daemon.json` and writes an effective copy.
+BuildKit has its own garbage collection for build cache. `dockerd` accepts its settings only in its config file, and only as absolute sizes. `daemon-config` reads the mounted `daemon.json` and writes a generated copy.
 
 If the input already has a `builder.gc` section, it is copied unchanged and a log line says the customer's GC rules are in effect. A customer's own `builder.gc` is never changed and wins.
 
-Otherwise `daemon-config` adds one rule:
+Otherwise `daemon-config` adds one rule, the low-space GC rule:
 
 ```json
 {"builder": {"gc": {"enabled": true, "policy": [{"all": true, "minFreeSpace": "<bytes>", "maxUsedSpace": "<bytes>"}]}}}
@@ -210,7 +210,7 @@ Otherwise `daemon-config` adds one rule:
 
 With this rule BuildKit removes build cache only if free space, as `df` shows it, falls below half the emergency level. That should happen only if the cleaner is not running or cannot keep up.
 
-The rule replaces all of Docker's default rules. One of them removes cache mounts, local sources and git checkouts that were unused for 48 hours. With the backstop that rule is not in effect: these records stay until space is needed, like any other build cache.
+The rule replaces all of Docker's default rules. One of them removes cache mounts, local sources and git checkouts that were unused for 48 hours. With the low-space GC rule that rule is not in effect: these records stay until space is needed, like any other build cache.
 
 ## Reading the log
 
@@ -276,13 +276,13 @@ level=INFO msg="cleaner finished" tier0_evictions=0 tier0_freed_bytes_approx=0 t
 With `CLEANER_DRY_RUN` on, the cleaner changes nothing except its own state file:
 
 - An eviction is logged as `would evict` and nothing is removed. Dry run cannot know when the target would be met, so each time it would run a pass it lists the whole eviction queue, from one listing of Docker's objects.
-- `daemon-config` writes no effective `daemon.json`, so `dockerd` runs with the mounted file and Docker's default build cache garbage collection. The log shows the section a real run would add, and only that section, because the rest of `daemon.json` may hold credentials:
+- `daemon-config` generates no `daemon.json`, so `dockerd` runs with the mounted file and Docker's default build cache garbage collection. The log shows the section a real run would add, and only that section, because the rest of `daemon.json` may hold credentials:
 
   ```
-  level=INFO msg="dry run: would add the BuildKit GC backstop; no effective daemon.json written" builder_gc="{\"enabled\":true,\"policy\":[{\"all\":true,\"minFreeSpace\":\"858993459\",\"maxUsedSpace\":\"17179869184\"}]}"
+  level=INFO msg="dry run: would add the BuildKit low-space GC rule; no daemon.json generated" builder_gc="{\"enabled\":true,\"policy\":[{\"all\":true,\"minFreeSpace\":\"858993459\",\"maxUsedSpace\":\"17179869184\"}]}"
   ```
 
-  A real run logs the same `builder_gc` with the message `BuildKit GC backstop added`. When the mounted file has its own `builder.gc`, the line says the customer's GC rules stay in effect.
+  A real run logs the same `builder_gc` with the message `BuildKit low-space GC rule added`. When the mounted file has its own `builder.gc`, the line says the customer's GC rules stay in effect.
 - The old cleaner's files in the stat directory are kept and logged as `would delete the old cleaner's file`.
 - At shutdown the containers, temporary images and networks are logged as `would remove` and `would prune`.
 
