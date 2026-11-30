@@ -1,0 +1,30 @@
+cleaner/dind-cleaner/internal/config/config_test.go
+  s_f03e2b02bb7f6c::t_be9ac3ad4ec3ef 5,191-197,207-211,213-214
+cleaner/README.md
+  s_f03e2b02bb7f6c::t_7cfc4076e13c6d 160
+cleaner/dind-cleaner/internal/config/config.go
+  s_f03e2b02bb7f6c::t_c0bd4ab8a56efb 117-118,120-124,127-128
+docs/superpowers/specs/2026-11-27-dind-cleaner-redesign-design.md
+  s_f03e2b02bb7f6c::t_560d871bbc0626 261,372
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8656b55488d4086d5cf595be2d7f58ccc4b28bf2",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  },
+  "sessions": {
+    "s_f03e2b02bb7f6c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8b1713f8-6c4e-488a-bf18-ea9f6a69445f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
