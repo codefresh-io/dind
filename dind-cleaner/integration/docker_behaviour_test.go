@@ -309,10 +309,14 @@ func TestDockerBuildCachePruneUntil(t *testing.T) {
 	}
 }
 
-// TestDockerBuildCacheChain checks what tier 1 assumes about a chain of build
-// steps: a record listed as an unused, unshared regular record last used
-// before a bound is deleted by a prune with that bound, also when a later
-// build used only the end of its chain.
+// TestDockerBuildCacheChain checks how a prune treats a chain of build steps
+// after a later build used only the end of the chain. Docker lists the earlier
+// steps as unused and last used before that build, yet a prune bounded before
+// it keeps them for as long as newer records are built on them. Tier 1 queues
+// such a record by its last use, so its prune can delete nothing. That costs
+// only a skipped batch as long as what is checked here holds: the prune
+// deletes nothing used after its bound, and the kept records go together with
+// the records built on them once a bound takes those in.
 func TestDockerBuildCacheChain(t *testing.T) {
 	pod, busybox := startPodWithoutCleaner(t)
 	ctx := t.Context()
@@ -358,14 +362,26 @@ func TestDockerBuildCacheChain(t *testing.T) {
 	t.Logf("prune until %s deleted %v", apiTime(bound), result.Report.CachesDeleted)
 	for _, record := range old {
 		if !contains(result.Report.CachesDeleted, record.ID) {
-			t.Errorf("record %s (%q, parents %v) is listed as unused and last used at %s, before the bound, but the prune kept it: "+
-				"tier 1 queues it by that time and its prune deletes nothing until the records built on it are gone",
-				record.ID, record.Description, record.Parents, record.LastUsedAt.Format(time.RFC3339Nano))
+			t.Logf("the prune kept %s (%q), last used at %s, before the bound: newer records are built on it",
+				record.ID, record.Description, record.LastUsedAt.Format(time.RFC3339Nano))
 		}
 	}
 	for _, record := range steps {
 		if record.LastUsedAt != nil && record.LastUsedAt.After(bound) && contains(result.Report.CachesDeleted, record.ID) {
 			t.Errorf("prune until %s deleted %s (%q), used after the bound", apiTime(bound), record.ID, record.Description)
+		}
+	}
+
+	later := time.Now()
+	rest, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+		Filters: client.Filters{}.Add("until", apiTime(later))})
+	if err != nil {
+		t.Fatalf("pruning build cache until %s: %v", apiTime(later), err)
+	}
+	t.Logf("prune until %s deleted %v", apiTime(later), rest.Report.CachesDeleted)
+	for _, record := range steps {
+		if !contains(result.Report.CachesDeleted, record.ID) && !contains(rest.Report.CachesDeleted, record.ID) {
+			t.Errorf("prune until %s kept %s (%q), unused and last used before the bound", apiTime(later), record.ID, record.Description)
 		}
 	}
 }
