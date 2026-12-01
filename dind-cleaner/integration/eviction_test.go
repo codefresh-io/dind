@@ -1,6 +1,6 @@
 //go:build integration
 
-// Eviction scenarios in a pod that runs the image as shipped: what the cleaner
+// Eviction scenarios in a dind container that runs the image as shipped: what the cleaner
 // removes as the disk fills, in which order, and what it keeps.
 
 package integration
@@ -25,15 +25,15 @@ const (
 
 type levels struct{ total, min, target, emergency int64 }
 
-func levelsOf(pod *Pod) levels {
-	pod.t.Helper()
-	_, total := pod.Disk()
+func levelsOf(dind *DindContainer) levels {
+	dind.t.Helper()
+	_, total := dind.Disk()
 	return levels{total: total, min: total * 20 / 100, target: total * 25 / 100, emergency: total * 10 / 100}
 }
 
-func free(pod *Pod) int64 {
-	pod.t.Helper()
-	freeBytes, _ := pod.Disk()
+func free(dind *DindContainer) int64 {
+	dind.t.Helper()
+	freeBytes, _ := dind.Disk()
 	return freeBytes
 }
 
@@ -41,63 +41,63 @@ func free(pod *Pod) int64 {
 // level and returns their IDs in import order. Docker dates an import to the
 // second, and with no usage log that date is the only order between them, so
 // each import waits a second after the previous one.
-func fill(pod *Pod, below int64) []string {
-	pod.t.Helper()
+func fill(dind *DindContainer, below int64) []string {
+	dind.t.Helper()
 	var ids []string
-	for free(pod) >= below {
+	for free(dind) >= below {
 		if len(ids) > 0 {
 			time.Sleep(time.Second)
 		}
-		ids = append(ids, pod.ImportImage(fmt.Sprintf("img-%02d", len(ids)+1), fillerMiB))
+		ids = append(ids, dind.ImportImage(fmt.Sprintf("img-%02d", len(ids)+1), fillerMiB))
 	}
-	pod.t.Logf("pod %s: imported img-01..img-%02d, %d bytes free", pod.Name, len(ids), free(pod))
+	dind.t.Logf("dind container %s: imported img-01..img-%02d, %d bytes free", dind.Name, len(ids), free(dind))
 	return ids
 }
 
 // absent runs an inspect command and reports whether the object does not
 // exist. Any other error fails the test, so a daemon or transport error never
 // passes for an eviction.
-func isAbsent(pod *Pod, args ...string) bool {
-	pod.t.Helper()
-	_, err := pod.Docker(args...)
+func isAbsent(dind *DindContainer, args ...string) bool {
+	dind.t.Helper()
+	_, err := dind.Docker(args...)
 	if err == nil {
 		return false
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "no such") {
 		return true
 	}
-	pod.t.Fatalf("pod %s: %v", pod.Name, err)
+	dind.t.Fatalf("dind container %s: %v", dind.Name, err)
 	return false
 }
 
-func has(pod *Pod, ref string) bool {
-	pod.t.Helper()
-	return !isAbsent(pod, "image", "inspect", ref)
+func has(dind *DindContainer, ref string) bool {
+	dind.t.Helper()
+	return !isAbsent(dind, "image", "inspect", ref)
 }
 
-func imageIDOf(pod *Pod, ref string) string {
-	pod.t.Helper()
-	return pod.MustDocker("image", "inspect", "-f", "{{.Id}}", ref)
+func imageIDOf(dind *DindContainer, ref string) string {
+	dind.t.Helper()
+	return dind.MustDocker("image", "inspect", "-f", "{{.Id}}", ref)
 }
 
-func createdOf(pod *Pod, ref string) time.Time {
-	pod.t.Helper()
-	out := pod.MustDocker("image", "inspect", "-f", "{{.Created}}", ref)
+func createdOf(dind *DindContainer, ref string) time.Time {
+	dind.t.Helper()
+	out := dind.MustDocker("image", "inspect", "-f", "{{.Created}}", ref)
 	created, err := time.Parse(time.RFC3339Nano, out)
 	if err != nil {
-		pod.t.Fatalf("pod %s: image %s has Created %q: %v", pod.Name, ref, out, err)
+		dind.t.Fatalf("dind container %s: image %s has Created %q: %v", dind.Name, ref, out, err)
 	}
 	return created
 }
 
 // settle waits until no eviction has been logged for settleQuiet, so a pass
 // that has met the level being waited for has also reached its target.
-func settle(t *testing.T, pod *Pod) []Eviction {
+func settle(t *testing.T, dind *DindContainer) []Eviction {
 	t.Helper()
-	evictions := pod.Evictions()
+	evictions := dind.Evictions()
 	quietSince := time.Now()
 	Eventually(t, cleanerWait, "the cleaner to stop evicting", func() bool {
-		now := pod.Evictions()
+		now := dind.Evictions()
 		if len(now) != len(evictions) {
 			evictions, quietSince = now, time.Now()
 		}
@@ -106,18 +106,18 @@ func settle(t *testing.T, pod *Pod) []Eviction {
 	return evictions
 }
 
-func saveLogsOnFailure(t *testing.T, pods ...*Pod) {
+func saveLogsOnFailure(t *testing.T, dindContainers ...*DindContainer) {
 	t.Cleanup(func() {
 		if !t.Failed() {
 			return
 		}
-		for _, pod := range pods {
-			path := filepath.Join(os.TempDir(), pod.Name+".log")
-			if err := os.WriteFile(path, []byte(pod.Logs()), 0o644); err != nil {
-				t.Logf("writing the log of pod %s: %v", pod.Name, err)
+		for _, dind := range dindContainers {
+			path := filepath.Join(os.TempDir(), dind.Name+".log")
+			if err := os.WriteFile(path, []byte(dind.Logs()), 0o644); err != nil {
+				t.Logf("writing the log of dind container %s: %v", dind.Name, err)
 				continue
 			}
-			t.Logf("log of pod %s: %s", pod.Name, path)
+			t.Logf("log of dind container %s: %s", dind.Name, path)
 		}
 	})
 }
@@ -150,17 +150,17 @@ func logEvictions(t *testing.T, evictions []Eviction) {
 
 // fillerContainer starts a container that writes to the volume work until
 // free space would be endBelow bytes under the emergency level, then sleeps.
-func fillerContainer(pod *Pod, busybox string, levels levels, endBelow int64) {
-	pod.t.Helper()
-	megabytes := (free(pod) - levels.emergency + endBelow) / mib
-	pod.t.Logf("pod %s: filler writes %d MiB to volume work", pod.Name, megabytes)
-	pod.MustDocker("run", "-d", "--name", "filler", "-v", "work:/work", busybox,
+func fillerContainer(dind *DindContainer, busybox string, levels levels, endBelow int64) {
+	dind.t.Helper()
+	megabytes := (free(dind) - levels.emergency + endBelow) / mib
+	dind.t.Logf("dind container %s: filler writes %d MiB to volume work", dind.Name, megabytes)
+	dind.MustDocker("run", "-d", "--name", "filler", "-v", "work:/work", busybox,
 		"sh", "-c", fmt.Sprintf("dd if=/dev/zero of=/work/fill bs=1M count=%d; sleep 3600", megabytes))
 }
 
 func TestScenarioEvictsLeastRecentlyUsed(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{})
+	first := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, first)
 	busybox := first.SeedBusybox()
 	first.MustDocker("volume", "create", "old-vol")
@@ -173,7 +173,7 @@ func TestScenarioEvictsLeastRecentlyUsed(t *testing.T) {
 	last := fmt.Sprintf("img-%02d", len(imgs))
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_KEEP_IMAGES": "pinned:*"}})
+	second := env.StartDindContainer(t, DindContainerOptions{Env: map[string]string{"CLEANER_KEEP_IMAGES": "pinned:*"}})
 	saveLogsOnFailure(t, second)
 	second.MustDocker("tag", "img-01", "keep:1")
 	for n := 1; n <= 3; n++ {
@@ -207,13 +207,13 @@ func TestScenarioEvictsLeastRecentlyUsed(t *testing.T) {
 
 func TestScenarioFullVolumeAtStart(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
+	first := env.StartDindContainer(t, DindContainerOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
 	levels := levelsOf(first)
 	imgs := fill(first, levels.emergency+20*mib)
 	last := fmt.Sprintf("img-%02d", len(imgs))
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{})
+	second := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, second)
 	Eventually(t, cleanerWait, "free space at or above min", func() bool { return free(second) >= levels.min })
 	logEvictions(t, settle(t, second))
@@ -233,30 +233,30 @@ func TestScenarioFullVolumeAtStart(t *testing.T) {
 }
 
 func TestScenarioMountedVolumeFillsMidRun(t *testing.T) {
-	pod := NewEnv(t).StartPod(t, PodOptions{})
-	saveLogsOnFailure(t, pod)
-	busybox := pod.SeedBusybox()
+	dind := NewEnv(t).StartDindContainer(t, DindContainerOptions{})
+	saveLogsOnFailure(t, dind)
+	busybox := dind.SeedBusybox()
 	for n := 1; n <= 6; n++ {
 		ref := fmt.Sprintf("p-%d", n)
-		pod.ImportImage(ref, fillerMiB)
-		pod.PushPull(ref)
+		dind.ImportImage(ref, fillerMiB)
+		dind.PushPull(ref)
 	}
-	levels := levelsOf(pod)
-	fillerContainer(pod, busybox, levels, 30*mib)
+	levels := levelsOf(dind)
+	fillerContainer(dind, busybox, levels, 30*mib)
 
 	Eventually(t, cleanerWait, "a tier-2 emergency eviction", func() bool {
-		return indexOf(pod.Evictions(), func(eviction Eviction) bool { return eviction.Tier == 2 && eviction.Reason == "emergency" }) >= 0
+		return indexOf(dind.Evictions(), func(eviction Eviction) bool { return eviction.Tier == 2 && eviction.Reason == "emergency" }) >= 0
 	})
-	evictions := settle(t, pod)
+	evictions := settle(t, dind)
 	logEvictions(t, evictions)
 
-	if _, err := pod.Docker("volume", "inspect", "work"); err != nil {
+	if _, err := dind.Docker("volume", "inspect", "work"); err != nil {
 		t.Errorf("volume work is gone: %v", err)
 	}
-	if running, err := pod.Docker("inspect", "-f", "{{.State.Running}}", "filler"); err != nil || running != "true" {
+	if running, err := dind.Docker("inspect", "-f", "{{.State.Running}}", "filler"); err != nil || running != "true" {
 		t.Errorf("container filler is not running: %q, %v", running, err)
 	}
-	if !has(pod, busybox) {
+	if !has(dind, busybox) {
 		t.Errorf("%s, the image of the running filler, was evicted", busybox)
 	}
 	for i, eviction := range evictions {
@@ -271,7 +271,7 @@ func TestScenarioMountedVolumeFillsMidRun(t *testing.T) {
 
 func TestScenarioBuildCacheInQueue(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{})
+	first := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, first)
 	busybox := first.SeedBusybox()
 	old1 := first.ImportImage("old-1", fillerMiB)
@@ -291,7 +291,7 @@ func TestScenarioBuildCacheInQueue(t *testing.T) {
 	imgs := fill(first, levels.min+80*mib)
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{})
+	second := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, second)
 	for n := 1; n <= 3; n++ {
 		second.ImportImage(fmt.Sprintf("new-%d", n), fillerMiB)
@@ -326,7 +326,7 @@ func TestScenarioBuildCacheInQueue(t *testing.T) {
 
 func TestScenarioSecondPodSeesUsageLog(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{})
+	first := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, first)
 	var imported []string
 	for n := 1; n <= 3; n++ {
@@ -344,7 +344,7 @@ func TestScenarioSecondPodSeesUsageLog(t *testing.T) {
 	fill(first, levels.min+80*mib)
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{})
+	second := env.StartDindContainer(t, DindContainerOptions{})
 	saveLogsOnFailure(t, second)
 	for n := 1; n <= 3; n++ {
 		second.ImportImage(fmt.Sprintf("new-%d", n), fillerMiB)
@@ -362,11 +362,12 @@ func TestScenarioSecondPodSeesUsageLog(t *testing.T) {
 }
 
 // The startup sweep must see every use since the pod start: volume work is
-// old in the state file but was mounted in this pod, and the cleaner starts
-// after that mount, so only the replay of the pod's events protects it.
+// old in the state file but was mounted in this dind container, and the
+// cleaner starts after that mount, so only the replay of the events since the
+// pod start protects it.
 func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{Env: cleanerOff})
+	first := env.StartDindContainer(t, DindContainerOptions{Env: cleanerOff})
 	busybox := first.SeedBusybox()
 	var old []string
 	for n := 1; n <= 3; n++ {
@@ -375,7 +376,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 	first.MustDocker("volume", "create", "work")
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{Env: cleanerOff})
+	second := env.StartDindContainer(t, DindContainerOptions{Env: cleanerOff})
 	saveLogsOnFailure(t, second)
 	longAgo := time.Now().Add(-1000 * time.Hour).UTC()
 	state := struct {
@@ -393,7 +394,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 	}
 	if _, err := hostDocker(bytes.NewReader(data), "exec", "-i", second.Name, "sh", "-c",
 		"mkdir -p "+filepath.Dir(binaryStatePath)+" && cat > "+binaryStatePath); err != nil {
-		t.Fatalf("pod %s: writing %s: %v", second.Name, binaryStatePath, err)
+		t.Fatalf("dind container %s: writing %s: %v", second.Name, binaryStatePath, err)
 	}
 	second.MustDocker("run", "--rm", "-v", "work:/work", busybox, "true")
 
@@ -412,7 +413,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 		}
 	}
 	if isAbsent(second, "volume", "inspect", "work") {
-		t.Error("volume work, mounted in this pod before the cleaner started, was removed")
+		t.Error("volume work, mounted in this dind container before the cleaner started, was removed")
 	}
 	if i := indexOf(evictions, evictionOf("work")); i >= 0 {
 		t.Errorf("eviction %d removed volume work", i)
@@ -421,7 +422,7 @@ func TestScenarioStartupSweepSeesThisPodsUses(t *testing.T) {
 
 func TestScenarioDryRun(t *testing.T) {
 	env := NewEnv(t)
-	first := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
+	first := env.StartDindContainer(t, DindContainerOptions{Env: map[string]string{"CLEANER_DISABLED": "true"}})
 	levels := levelsOf(first)
 	fill(first, levels.min-40*mib)
 	images := strings.Fields(first.MustDocker("images", "-q"))
@@ -431,7 +432,7 @@ func TestScenarioDryRun(t *testing.T) {
 	freeA := free(first)
 	first.Stop(30 * time.Second)
 
-	second := env.StartPod(t, PodOptions{Env: map[string]string{"CLEANER_DRY_RUN": "1"}})
+	second := env.StartDindContainer(t, DindContainerOptions{Env: map[string]string{"CLEANER_DRY_RUN": "1"}})
 	saveLogsOnFailure(t, second)
 	Eventually(t, cleanerWait, "a dry-run eviction", func() bool { return len(second.Evictions()) > 0 })
 	time.Sleep(15 * time.Second)
@@ -464,14 +465,14 @@ func TestScenarioDryRun(t *testing.T) {
 }
 
 func TestScenarioLowSpaceRuleStaysInert(t *testing.T) {
-	pod := NewEnv(t).StartPod(t, PodOptions{})
-	saveLogsOnFailure(t, pod)
-	busybox := pod.SeedBusybox()
+	dind := NewEnv(t).StartDindContainer(t, DindContainerOptions{})
+	saveLogsOnFailure(t, dind)
+	busybox := dind.SeedBusybox()
 	for n := 1; n <= 4; n++ {
-		pod.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
+		dind.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
 	}
 	var unused []string
-	for _, record := range pod.BuildCache() {
+	for _, record := range dind.BuildCache() {
 		if !record.InUse {
 			unused = append(unused, record.ID)
 		}
@@ -480,52 +481,52 @@ func TestScenarioLowSpaceRuleStaysInert(t *testing.T) {
 		t.Fatal("the builds left no build cache record that is not in use")
 	}
 	time.Sleep(90 * time.Second)
-	listed := ids(pod.BuildCache())
+	listed := ids(dind.BuildCache())
 	for _, id := range unused {
 		if !listed[id] {
 			t.Errorf("build cache record %s was removed", id)
 		}
 	}
-	if evictions := pod.Evictions(); len(evictions) != 0 {
+	if evictions := dind.Evictions(); len(evictions) != 0 {
 		logEvictions(t, evictions)
 		t.Errorf("the cleaner evicted %d items, want none", len(evictions))
 	}
 }
 
 func TestScenarioUnpushedImageOutlives(t *testing.T) {
-	pod := NewEnv(t).StartPod(t, PodOptions{})
-	saveLogsOnFailure(t, pod)
-	busybox := pod.SeedBusybox()
+	dind := NewEnv(t).StartDindContainer(t, DindContainerOptions{})
+	saveLogsOnFailure(t, dind)
+	busybox := dind.SeedBusybox()
 	// l-1 is the least recently used item and held is older than the pulled
 	// images, so a plain oldest-first queue would fail this test.
-	pod.ClassicBuild(blobDockerfile(busybox, 2, fillerMiB), "-t", "l-1")
-	l1ID := imageIDOf(pod, "l-1")
-	pod.ClassicBuild(blobDockerfile(busybox, 1, fillerMiB), "-t", "h-1")
-	h1 := pod.PushPull("h-1")
-	h1ID := imageIDOf(pod, h1)
-	pod.MustDocker("run", "--name", "held", h1, "true")
-	heldID := pod.MustDocker("inspect", "-f", "{{.Id}}", "held")
+	dind.ClassicBuild(blobDockerfile(busybox, 2, fillerMiB), "-t", "l-1")
+	l1ID := imageIDOf(dind, "l-1")
+	dind.ClassicBuild(blobDockerfile(busybox, 1, fillerMiB), "-t", "h-1")
+	h1 := dind.PushPull("h-1")
+	h1ID := imageIDOf(dind, h1)
+	dind.MustDocker("run", "--name", "held", h1, "true")
+	heldID := dind.MustDocker("inspect", "-f", "{{.Id}}", "held")
 	var pulled, pulledIDs []string
 	for n := 1; n <= 2; n++ {
 		ref := fmt.Sprintf("p-%d", n)
-		pod.ImportImage(ref, fillerMiB)
-		remote := pod.PushPull(ref)
+		dind.ImportImage(ref, fillerMiB)
+		remote := dind.PushPull(ref)
 		pulled = append(pulled, remote)
-		pulledIDs = append(pulledIDs, imageIDOf(pod, remote))
+		pulledIDs = append(pulledIDs, imageIDOf(dind, remote))
 	}
-	levels := levelsOf(pod)
-	fillerContainer(pod, busybox, levels, 50*mib)
+	levels := levelsOf(dind)
+	fillerContainer(dind, busybox, levels, 50*mib)
 
 	Eventually(t, cleanerWait, "p-1, p-2, container held and h-1 to be evicted", func() bool {
-		if has(pod, pulled[0]) || has(pod, pulled[1]) || has(pod, h1) {
+		if has(dind, pulled[0]) || has(dind, pulled[1]) || has(dind, h1) {
 			return false
 		}
-		return isAbsent(pod, "container", "inspect", "held")
+		return isAbsent(dind, "container", "inspect", "held")
 	})
-	if !has(pod, "l-1") {
+	if !has(dind, "l-1") {
 		t.Error("l-1, built in this build and not pushed, was evicted")
 	}
-	evictions := settle(t, pod)
+	evictions := settle(t, dind)
 	logEvictions(t, evictions)
 
 	held, image := indexOf(evictions, evictionOf(heldID)), indexOf(evictions, evictionOf(h1ID))

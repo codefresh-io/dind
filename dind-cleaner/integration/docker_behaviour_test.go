@@ -28,10 +28,10 @@ var cleanerOff = map[string]string{"CLEANER_DISABLED": "true"}
 
 var anonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func startPodWithoutCleaner(t *testing.T) (*Pod, string) {
+func startDindWithoutCleaner(t *testing.T) (*DindContainer, string) {
 	t.Helper()
-	pod := NewEnv(t).StartPod(t, PodOptions{Env: cleanerOff})
-	return pod, pod.SeedBusybox()
+	dind := NewEnv(t).StartDindContainer(t, DindContainerOptions{Env: cleanerOff})
+	return dind, dind.SeedBusybox()
 }
 
 func apiTime(t time.Time) string {
@@ -40,16 +40,16 @@ func apiTime(t time.Time) string {
 
 func TestDockerEventStream(t *testing.T) {
 	start := time.Now()
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
-	pod.MustDocker("rmi", busyboxImage, busybox)
+	dind.MustDocker("rmi", busyboxImage, busybox)
 
 	typeFilter := client.Filters{}.Add("type", "container", "image", "volume")
-	seen := watchEvents(t, pod, client.EventsListOptions{Filters: typeFilter})
+	seen := watchEvents(t, dind, client.EventsListOptions{Filters: typeFilter})
 
 	imageID := func(ref string) string {
 		t.Helper()
-		inspected, err := pod.API.ImageInspect(ctx, ref)
+		inspected, err := dind.API.ImageInspect(ctx, ref)
 		if err != nil {
 			t.Fatalf("inspecting image %s: %v", ref, err)
 		}
@@ -59,7 +59,7 @@ func TestDockerEventStream(t *testing.T) {
 		if actorID == want {
 			return true
 		}
-		inspected, err := pod.API.ImageInspect(ctx, actorID)
+		inspected, err := dind.API.ImageInspect(ctx, actorID)
 		return err == nil && inspected.ID == want
 	}
 	expect := func(from int, eventType events.Type, action, what string, match func(events.Message) bool) (events.Message, bool) {
@@ -88,17 +88,17 @@ func TestDockerEventStream(t *testing.T) {
 	}
 
 	from := seen.len()
-	pod.MustDocker("pull", busybox)
+	dind.MustDocker("pull", busybox)
 	busyboxID := imageID(busybox)
 	expectImage(from, "pull", "pull "+busybox, busyboxID)
 
 	from = seen.len()
-	pod.MustDocker("tag", busybox, "copy:1")
+	dind.MustDocker("tag", busybox, "copy:1")
 	expectImage(from, "tag", "tag copy:1", busyboxID)
 
 	from = seen.len()
-	pod.MustDocker("run", "--name", "c1", "-v", "named:/n", "-v", "/anon", busybox, "true")
-	c1, err := pod.API.ContainerInspect(ctx, "c1", client.ContainerInspectOptions{})
+	dind.MustDocker("run", "--name", "c1", "-v", "named:/n", "-v", "/anon", busybox, "true")
+	c1, err := dind.API.ContainerInspect(ctx, "c1", client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatalf("inspecting c1: %v", err)
 	}
@@ -118,42 +118,42 @@ func TestDockerEventStream(t *testing.T) {
 
 	archive := filepath.Join(t.TempDir(), "copy.tar")
 	from = seen.len()
-	pod.MustDocker("save", "copy:1", "-o", archive)
+	dind.MustDocker("save", "copy:1", "-o", archive)
 	expectImage(from, "save", "save copy:1", busyboxID)
-	pod.MustDocker("rmi", "copy:1")
+	dind.MustDocker("rmi", "copy:1")
 	from = seen.len()
-	pod.MustDocker("load", "-i", archive)
+	dind.MustDocker("load", "-i", archive)
 	expectImage(from, "load", "load copy:1", busyboxID)
 
 	from = seen.len()
-	impID := pod.ImportImage("imp:1", 1)
+	impID := dind.ImportImage("imp:1", 1)
 	expectImage(from, "import", "import imp:1", impID)
 
-	pod.MustDocker("tag", "imp:1", "registry:5000/imp:1")
+	dind.MustDocker("tag", "imp:1", "registry:5000/imp:1")
 	from = seen.len()
-	pod.MustDocker("push", "registry:5000/imp:1")
+	dind.MustDocker("push", "registry:5000/imp:1")
 	expectImage(from, "push", "push registry:5000/imp:1", impID)
 
 	from = seen.len()
-	pod.BuildKit(blobDockerfile(busybox, 1, 1), "-t", "bk:1")
+	dind.BuildKit(blobDockerfile(busybox, 1, 1), "-t", "bk:1")
 	expectImage(from, "tag", "BuildKit build bk:1", imageID("bk:1"))
 
 	from = seen.len()
-	pod.ClassicBuild(blobDockerfile(busybox, 2, 1), "-t", "cl:1")
+	dind.ClassicBuild(blobDockerfile(busybox, 2, 1), "-t", "cl:1")
 	expectImage(from, "tag", "classic build cl:1", imageID("cl:1"))
 
 	from = seen.len()
-	pod.MustDocker("rm", "-v", "c1")
+	dind.MustDocker("rm", "-v", "c1")
 	expect(from, events.ContainerEventType, "destroy", "c1", actorIs(c1ID))
 
 	from = seen.len()
-	pod.MustDocker("rmi", "imp:1", "registry:5000/imp:1")
+	dind.MustDocker("rmi", "imp:1", "registry:5000/imp:1")
 	if message, ok := expect(from, events.ImageEventType, "delete", "imp:1", actorIs(impID)); ok {
 		t.Logf("image delete (imp:1): actor ID %q, attributes %v", message.Actor.ID, message.Actor.Attributes)
 	}
 
 	from = seen.len()
-	pod.MustDocker("volume", "rm", "named")
+	dind.MustDocker("volume", "rm", "named")
 	expect(from, events.VolumeEventType, "destroy", "named", actorIs("named"))
 
 	all := seen.quiet(5 * time.Second)
@@ -165,7 +165,7 @@ func TestDockerEventStream(t *testing.T) {
 
 	replayCtx, cancel := context.WithTimeout(ctx, eventWait)
 	defer cancel()
-	replay := pod.API.Events(replayCtx, client.EventsListOptions{Since: apiTime(start), Until: apiTime(time.Now()), Filters: typeFilter})
+	replay := dind.API.Events(replayCtx, client.EventsListOptions{Since: apiTime(start), Until: apiTime(time.Now()), Filters: typeFilter})
 	hasReplayed := false
 	for isDone := false; !isDone; {
 		select {
@@ -186,11 +186,11 @@ func TestDockerEventStream(t *testing.T) {
 }
 
 func TestDockerRegistryDigest(t *testing.T) {
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
 	digests := func(ref string) []string {
 		t.Helper()
-		inspected, err := pod.API.ImageInspect(ctx, ref)
+		inspected, err := dind.API.ImageInspect(ctx, ref)
 		if err != nil {
 			t.Fatalf("inspecting image %s: %v", ref, err)
 		}
@@ -203,14 +203,14 @@ func TestDockerRegistryDigest(t *testing.T) {
 		return out
 	}
 
-	pod.MustDocker("rmi", busyboxImage, busybox)
-	pod.MustDocker("pull", busybox)
+	dind.MustDocker("rmi", busyboxImage, busybox)
+	dind.MustDocker("pull", busybox)
 	if found := digests(busybox); len(found) < 1 {
 		t.Errorf("pulled %s has no registry digest", busybox)
 	}
 
-	pod.BuildKit(blobDockerfile(busybox, 1, 1), "-t", "bk:1")
-	pod.ClassicBuild(blobDockerfile(busybox, 2, 1), "-t", "cl:1")
+	dind.BuildKit(blobDockerfile(busybox, 1, 1), "-t", "bk:1")
+	dind.ClassicBuild(blobDockerfile(busybox, 2, 1), "-t", "cl:1")
 	if found := digests("bk:1"); len(found) != 0 {
 		t.Errorf("BuildKit-built bk:1 has registry digests %v, want none", found)
 	}
@@ -218,38 +218,38 @@ func TestDockerRegistryDigest(t *testing.T) {
 		t.Errorf("classic-built cl:1 has registry digests %v, want none", found)
 	}
 
-	pod.ImportImage("imp:1", 1)
+	dind.ImportImage("imp:1", 1)
 	if found := digests("imp:1"); len(found) != 0 {
 		t.Errorf("imported imp:1 has registry digests %v, want none", found)
 	}
 
 	archive := filepath.Join(t.TempDir(), "cl.tar")
-	pod.MustDocker("save", "cl:1", "-o", archive)
-	pod.MustDocker("rmi", "cl:1")
-	pod.MustDocker("load", "-i", archive)
+	dind.MustDocker("save", "cl:1", "-o", archive)
+	dind.MustDocker("rmi", "cl:1")
+	dind.MustDocker("load", "-i", archive)
 	if found := digests("cl:1"); len(found) != 0 {
 		t.Errorf("loaded cl:1 has registry digests %v, want none", found)
 	}
 
-	pod.MustDocker("tag", "bk:1", "registry:5000/bk:1")
-	pod.MustDocker("push", "registry:5000/bk:1")
+	dind.MustDocker("tag", "bk:1", "registry:5000/bk:1")
+	dind.MustDocker("push", "registry:5000/bk:1")
 	if found := digests("bk:1"); len(found) < 1 {
 		t.Errorf("pushed bk:1 has no registry digest")
 	}
 }
 
 func TestDockerBuildCachePruneUntil(t *testing.T) {
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
 	for n := 1; n <= 3; n++ {
 		if n > 1 {
 			time.Sleep(3 * time.Second)
 		}
-		pod.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
+		dind.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
 	}
-	pod.BuildKit(blobDockerfile(busybox, 4, 20), "-t", "shared:1")
+	dind.BuildKit(blobDockerfile(busybox, 4, 20), "-t", "shared:1")
 
-	before := pod.BuildCache()
+	before := dind.BuildCache()
 	logBuildCache(t, "before pruning", before)
 	for _, record := range before {
 		if strings.Contains(record.Description, "blob-") && record.LastUsedAt == nil {
@@ -262,7 +262,7 @@ func TestDockerBuildCachePruneUntil(t *testing.T) {
 	}
 	cutoff := b1.LastUsedAt.Add(b2.LastUsedAt.Sub(*b1.LastUsedAt) / 2)
 
-	r1, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+	r1, err := dind.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
 		Filters: client.Filters{}.Add("until", apiTime(cutoff))})
 	if err != nil {
 		t.Fatalf("pruning build cache until %s: %v", apiTime(cutoff), err)
@@ -271,7 +271,7 @@ func TestDockerBuildCachePruneUntil(t *testing.T) {
 	if !contains(r1.Report.CachesDeleted, b1.ID) {
 		t.Errorf("prune until %s did not delete blob-1 (%s)", apiTime(cutoff), b1.ID)
 	}
-	after := ids(pod.BuildCache())
+	after := ids(dind.BuildCache())
 	for _, record := range []build.CacheRecord{b2, b3} {
 		if !after[record.ID] {
 			t.Errorf("prune until %s removed %s (%q), used after the cutoff", apiTime(cutoff), record.ID, record.Description)
@@ -293,14 +293,14 @@ func TestDockerBuildCachePruneUntil(t *testing.T) {
 	}
 
 	now := time.Now()
-	r2, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+	r2, err := dind.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
 		All:     true,
 		Filters: client.Filters{}.Add("until", apiTime(now))})
 	if err != nil {
 		t.Fatalf("pruning all build cache until %s: %v", apiTime(now), err)
 	}
 	t.Logf("prune all until %s deleted %v, reclaimed %d bytes", apiTime(now), r2.Report.CachesDeleted, r2.Report.SpaceReclaimed)
-	left := pod.BuildCache()
+	left := dind.BuildCache()
 	logBuildCache(t, "after pruning all", left)
 	for _, record := range left {
 		if !record.InUse {
@@ -318,7 +318,7 @@ func TestDockerBuildCachePruneUntil(t *testing.T) {
 // deletes nothing used after its bound, and the kept records go together with
 // the records built on them once a bound takes those in.
 func TestDockerBuildCacheChain(t *testing.T) {
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
 	chain := func(steps int) string {
 		var builder strings.Builder
@@ -328,13 +328,13 @@ func TestDockerBuildCacheChain(t *testing.T) {
 		}
 		return builder.String()
 	}
-	pod.BuildKit(chain(3), "--output", "type=cacheonly")
+	dind.BuildKit(chain(3), "--output", "type=cacheonly")
 	time.Sleep(3 * time.Second)
 	bound := time.Now()
 	time.Sleep(3 * time.Second)
-	pod.BuildKit(chain(4), "--output", "type=cacheonly")
+	dind.BuildKit(chain(4), "--output", "type=cacheonly")
 
-	before := pod.BuildCache()
+	before := dind.BuildCache()
 	logBuildCache(t, "after the second build", before)
 	var steps, old []build.CacheRecord
 	for _, record := range before {
@@ -354,7 +354,7 @@ func TestDockerBuildCacheChain(t *testing.T) {
 		t.Logf("no chain record kept a last use before %s: using the end of a chain renews the whole chain", apiTime(bound))
 	}
 
-	result, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+	result, err := dind.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
 		Filters: client.Filters{}.Add("until", apiTime(bound))})
 	if err != nil {
 		t.Fatalf("pruning build cache until %s: %v", apiTime(bound), err)
@@ -373,7 +373,7 @@ func TestDockerBuildCacheChain(t *testing.T) {
 	}
 
 	later := time.Now()
-	rest, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+	rest, err := dind.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
 		Filters: client.Filters{}.Add("until", apiTime(later))})
 	if err != nil {
 		t.Fatalf("pruning build cache until %s: %v", apiTime(later), err)
@@ -387,16 +387,16 @@ func TestDockerBuildCacheChain(t *testing.T) {
 }
 
 func TestDockerBuildCachePruneBound(t *testing.T) {
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
 	for n := 1; n <= 6; n++ {
 		if n > 1 {
 			time.Sleep(time.Second)
 		}
-		pod.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
+		dind.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
 	}
 
-	before := pod.BuildCache()
+	before := dind.BuildCache()
 	logBuildCache(t, "before pruning", before)
 	var total int64
 	for _, record := range before {
@@ -408,7 +408,7 @@ func TestDockerBuildCachePruneBound(t *testing.T) {
 
 	now := time.Now()
 	bound := total - 45<<20
-	pruned, err := pod.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
+	pruned, err := dind.API.BuildCachePrune(ctx, client.BuildCachePruneOptions{
 		MaxUsedSpace: bound,
 		Filters:      client.Filters{}.Add("until", apiTime(now))})
 	if err != nil {
@@ -419,7 +419,7 @@ func TestDockerBuildCachePruneBound(t *testing.T) {
 	if !contains(pruned.Report.CachesDeleted, b1.ID) {
 		t.Errorf("prune to %d bytes did not delete the oldest record blob-1 (%s)", bound, b1.ID)
 	}
-	if !ids(pod.BuildCache())[b6.ID] {
+	if !ids(dind.BuildCache())[b6.ID] {
 		t.Errorf("prune to %d bytes removed the newest record blob-6 (%s); it did not stop at the bound", bound, b6.ID)
 	}
 	if pruned.Report.SpaceReclaimed < 40<<20 {
@@ -429,7 +429,7 @@ func TestDockerBuildCachePruneBound(t *testing.T) {
 
 func TestDockerLowSpaceRuleInert(t *testing.T) {
 	env := NewEnv(t)
-	probe := env.StartPod(t, PodOptions{Env: cleanerOff})
+	probe := env.StartDindContainer(t, DindContainerOptions{Env: cleanerOff})
 	_, total := probe.Disk()
 	reserve := probe.Reserved()
 	probe.Stop(30 * time.Second)
@@ -438,13 +438,13 @@ func TestDockerLowSpaceRuleInert(t *testing.T) {
 	t.Logf("data root total %d bytes, root reserve %d bytes, minFreeSpace %d bytes", total, reserve, level)
 	daemonJSON := strings.TrimSuffix(DefaultDaemonJSON, "}") +
 		fmt.Sprintf(`,"builder":{"gc":{"enabled":true,"policy":[{"all":true,"minFreeSpace":"%d","maxUsedSpace":"%d"}]}}}`, level, total)
-	pod := env.StartPod(t, PodOptions{Env: cleanerOff, DaemonJSON: daemonJSON})
-	busybox := pod.SeedBusybox()
+	dind := env.StartDindContainer(t, DindContainerOptions{Env: cleanerOff, DaemonJSON: daemonJSON})
+	busybox := dind.SeedBusybox()
 
 	for n := 1; n <= 4; n++ {
-		pod.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
+		dind.BuildKit(blobDockerfile(busybox, n, 20), "--output", "type=cacheonly")
 	}
-	records := pod.BuildCache()
+	records := dind.BuildCache()
 	logBuildCache(t, "phase A", records)
 	var unused []string
 	for _, record := range records {
@@ -453,7 +453,7 @@ func TestDockerLowSpaceRuleInert(t *testing.T) {
 		}
 	}
 	time.Sleep(90 * time.Second)
-	listed := ids(pod.BuildCache())
+	listed := ids(dind.BuildCache())
 	var removed []string
 	for _, id := range unused {
 		if !listed[id] {
@@ -461,22 +461,22 @@ func TestDockerLowSpaceRuleInert(t *testing.T) {
 		}
 	}
 	if len(removed) > 0 {
-		t.Errorf("phase A: free space above minFreeSpace %d, yet BuildKit's collector removed %v\n%s", level, removed, pod.Logs())
+		t.Errorf("phase A: free space above minFreeSpace %d, yet BuildKit's collector removed %v\n%s", level, removed, dind.Logs())
 	}
 
-	free, total := pod.Disk()
+	free, total := dind.Disk()
 	ballastMiB := (free - total*3/100) >> 20
 	if ballastMiB <= 0 {
 		t.Fatalf("phase B: only %d bytes free of %d, cannot leave 3%% free", free, total)
 	}
-	pod.Exec("dd", "if=/dev/zero", "of=/var/lib/docker/test-ballast", "bs=1M", fmt.Sprintf("count=%d", ballastMiB))
-	freeAfter, _ := pod.Disk()
+	dind.Exec("dd", "if=/dev/zero", "of=/var/lib/docker/test-ballast", "bs=1M", fmt.Sprintf("count=%d", ballastMiB))
+	freeAfter, _ := dind.Disk()
 	t.Logf("phase B: wrote %d MiB of ballast; available %d of %d bytes, free including the root reserve %d, minFreeSpace %d",
-		ballastMiB, freeAfter, total, freeAfter+pod.Reserved(), level)
-	pod.BuildKit(blobDockerfile(busybox, 5, 1), "--output", "type=cacheonly")
+		ballastMiB, freeAfter, total, freeAfter+dind.Reserved(), level)
+	dind.BuildKit(blobDockerfile(busybox, 5, 1), "--output", "type=cacheonly")
 	built := time.Now()
 	Eventually(t, 150*time.Second, "the low-space rule removes build cache", func() bool {
-		listed := ids(pod.BuildCache())
+		listed := ids(dind.BuildCache())
 		for _, id := range unused {
 			if !listed[id] {
 				return true
@@ -484,7 +484,7 @@ func TestDockerLowSpaceRuleInert(t *testing.T) {
 		}
 		return false
 	})
-	freeFinal, _ := pod.Disk()
+	freeFinal, _ := dind.Disk()
 	t.Logf("phase B: BuildKit's collector removed build cache %s after the build; free now %d bytes", time.Since(built).Round(time.Second), freeFinal)
 }
 
@@ -542,11 +542,11 @@ type eventLog struct {
 	err  error
 }
 
-func watchEvents(t *testing.T, pod *Pod, options client.EventsListOptions) *eventLog {
+func watchEvents(t *testing.T, dind *DindContainer, options client.EventsListOptions) *eventLog {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	result := pod.API.Events(ctx, options)
+	result := dind.API.Events(ctx, options)
 	eventLog := &eventLog{last: time.Now()}
 	go func() {
 		for {
@@ -623,11 +623,11 @@ func (log *eventLog) dump(from int) string {
 // TestDockerBuildKitBaseImage pins what the usage log can see of an image used
 // only as the FROM base of a BuildKit build, and what evicting it costs.
 func TestDockerBuildKitBaseImage(t *testing.T) {
-	pod, busybox := startPodWithoutCleaner(t)
+	dind, busybox := startDindWithoutCleaner(t)
 	ctx := t.Context()
-	pod.MustDocker("rmi", busyboxImage, busybox)
-	pod.MustDocker("pull", busybox)
-	base, err := pod.API.ImageInspect(ctx, busybox)
+	dind.MustDocker("rmi", busyboxImage, busybox)
+	dind.MustDocker("pull", busybox)
+	base, err := dind.API.ImageInspect(ctx, busybox)
 	if err != nil {
 		t.Fatalf("inspecting %s: %v", busybox, err)
 	}
@@ -635,9 +635,9 @@ func TestDockerBuildKitBaseImage(t *testing.T) {
 	dockerfile := blobDockerfile(busybox, 1, 1)
 
 	typeFilter := client.Filters{}.Add("type", "container", "image", "volume")
-	seen := watchEvents(t, pod, client.EventsListOptions{Filters: typeFilter})
+	seen := watchEvents(t, dind, client.EventsListOptions{Filters: typeFilter})
 	before := seen.len()
-	pod.BuildKit(dockerfile, "--output", "type=cacheonly")
+	dind.BuildKit(dockerfile, "--output", "type=cacheonly")
 	during := seen.quiet(5 * time.Second)[before:]
 	for _, message := range during {
 		t.Logf("event during the first build: %s %s %q %v", message.Type, message.Action, message.Actor.ID, message.Actor.Attributes)
@@ -649,24 +649,24 @@ func TestDockerBuildKitBaseImage(t *testing.T) {
 		}
 	}
 	probe := seen.len()
-	pod.MustDocker("volume", "create", "probe")
+	dind.MustDocker("volume", "create", "probe")
 	if _, ok := seen.await(probe, func(message events.Message) bool {
 		return message.Type == events.VolumeEventType && message.Actor.ID == "probe"
 	}); !ok {
 		t.Fatalf("the event stream did not see volume probe being created, so its silence during the build proves nothing:\n%s", seen.dump(before))
 	}
 
-	if _, err := pod.API.ImageRemove(ctx, baseID, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
+	if _, err := dind.API.ImageRemove(ctx, baseID, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
 		t.Fatalf("removing the base image %s by ID with force: %v", baseID, err)
 	}
-	if _, err := pod.API.ImageInspect(ctx, baseID); err == nil {
+	if _, err := dind.API.ImageInspect(ctx, baseID); err == nil {
 		t.Fatalf("the base image %s is still there after its removal", baseID)
 	}
 	before = seen.len()
-	pod.BuildKit(dockerfile, "--output", "type=cacheonly")
+	dind.BuildKit(dockerfile, "--output", "type=cacheonly")
 	for _, message := range seen.quiet(5 * time.Second)[before:] {
 		t.Logf("event during the build after the removal: %s %s %q %v", message.Type, message.Action, message.Actor.ID, message.Actor.Attributes)
 	}
-	_, err = pod.API.ImageInspect(ctx, baseID)
+	_, err = dind.API.ImageInspect(ctx, baseID)
 	t.Logf("after the second build the base image is listed again: %t", err == nil)
 }

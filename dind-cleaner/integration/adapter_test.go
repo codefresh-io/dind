@@ -22,26 +22,26 @@ const adapterTimeout = 30 * time.Second
 
 func TestAdapterAgainstDaemon(t *testing.T) {
 	start := time.Now()
-	pod := NewEnv(t).StartPod(t, PodOptions{Env: cleanerOff})
-	busybox := pod.SeedBusybox()
-	pod.MustDocker("rmi", busyboxImage, busybox)
-	pod.MustDocker("pull", busybox)
+	dind := NewEnv(t).StartDindContainer(t, DindContainerOptions{Env: cleanerOff})
+	busybox := dind.SeedBusybox()
+	dind.MustDocker("rmi", busyboxImage, busybox)
+	dind.MustDocker("pull", busybox)
 
-	adapter, err := docker.NewClient(adapterTimeout, client.WithHost(pod.Host()))
+	adapter, err := docker.NewClient(adapterTimeout, client.WithHost(dind.Host()))
 	if err != nil {
-		t.Fatalf("creating the adapter for %s: %v", pod.Host(), err)
+		t.Fatalf("creating the adapter for %s: %v", dind.Host(), err)
 	}
 	ctx := t.Context()
 
-	pod.ImportImage("imp:1", 1)
-	pod.ImportImage("two:1", 1)
-	pod.MustDocker("tag", "two:1", "two:2")
-	pod.MustDocker("volume", "create", "named1")
-	pod.MustDocker("volume", "create", "unused1")
-	pod.MustDocker("network", "create", "unused-net")
-	pod.MustDocker("run", "--name", "c1", "-v", "named1:/n", "-v", "/anon", busybox, "true")
-	pod.BuildKit("FROM "+busybox+"\nLABEL dind-cleaner.test=adapter\n", "-t", "lbl:1")
-	pod.BuildKit(blobDockerfile(busybox, 1, 5), "--output", "type=cacheonly")
+	dind.ImportImage("imp:1", 1)
+	dind.ImportImage("two:1", 1)
+	dind.MustDocker("tag", "two:1", "two:2")
+	dind.MustDocker("volume", "create", "named1")
+	dind.MustDocker("volume", "create", "unused1")
+	dind.MustDocker("network", "create", "unused-net")
+	dind.MustDocker("run", "--name", "c1", "-v", "named1:/n", "-v", "/anon", busybox, "true")
+	dind.BuildKit("FROM "+busybox+"\nLABEL dind-cleaner.test=adapter\n", "-t", "lbl:1")
+	dind.BuildKit(blobDockerfile(busybox, 1, 5), "--output", "type=cacheonly")
 
 	busyboxID, err := adapter.ImageID(ctx, busybox)
 	if err != nil {
@@ -54,7 +54,7 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 		t.Errorf("ImageID(%s) = %q, %v, want the same ID", busyboxID, viaID, err)
 	}
 
-	c1ID := strings.TrimSpace(pod.MustDocker("inspect", "-f", "{{.Id}}", "c1"))
+	c1ID := strings.TrimSpace(dind.MustDocker("inspect", "-f", "{{.Id}}", "c1"))
 	snap := snapshot(t, ctx, adapter)
 
 	imp := imageByTag(t, snap, "imp:1")
@@ -156,8 +156,8 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 		t.Errorf("RemoveContainer without RemoveVolumes removed the anonymous volume %s", anon1)
 	}
 
-	pod.MustDocker("run", "--name", "c2", "-v", "/anon", busybox, "true")
-	c2ID := strings.TrimSpace(pod.MustDocker("inspect", "-f", "{{.Id}}", "c2"))
+	dind.MustDocker("run", "--name", "c2", "-v", "/anon", busybox, "true")
+	c2ID := strings.TrimSpace(dind.MustDocker("inspect", "-f", "{{.Id}}", "c2"))
 	c2 := containerByID(t, snapshot(t, ctx, adapter), c2ID)
 	if len(c2.Volumes) != 1 {
 		t.Fatalf("container c2 volumes = %v, want exactly its anonymous volume", c2.Volumes)
@@ -198,7 +198,7 @@ func TestAdapterAgainstDaemon(t *testing.T) {
 	if err := adapter.PruneNetworks(ctx); err != nil {
 		t.Fatalf("PruneNetworks: %v", err)
 	}
-	if networks := pod.MustDocker("network", "ls", "--format", "{{.Name}}"); strings.Contains(networks, "unused-net") {
+	if networks := dind.MustDocker("network", "ls", "--format", "{{.Name}}"); strings.Contains(networks, "unused-net") {
 		t.Errorf("unused-net is still listed after PruneNetworks:\n%s", networks)
 	}
 
