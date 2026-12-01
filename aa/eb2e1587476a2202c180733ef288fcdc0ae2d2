@@ -1,0 +1,14 @@
+Dockerfile
+  h_5d50a600ff410d 2,24,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aaeb2e1587476a2202c180733ef288fcdc0ae2d2",
+  "prompts": {},
+  "humans": {
+    "h_5d50a600ff410d": {
+      "author": "Zhenya Tikhonov <zhenya.tikhonov@codefresh.io>"
+    }
+  }
+}
