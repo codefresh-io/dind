@@ -1,2 +1,9 @@
+.git
+.github
+.claude
+.superpowers
+docs/superpowers
 **/log
 monitor/metrics
+*.md
+**/*_test.go

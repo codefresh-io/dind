@@ -52,6 +52,48 @@ echo ${CURRENT_TS} > ${DIND_VOLUME_LAST_USED_TS_FILE}
 
 export POD_NAME=${POD_NAME:-$(hostname)}
 echo "${POD_NAME} ${CURRENT_TS}" >> ${DIND_VOLUME_USED_BY_PODS_FILE}
+POD_START_TS=${CURRENT_TS}
+
+# The cleaner reads CLEANER_SHUTDOWN_TIMEOUT_SECONDS too, so this accepts what
+# it accepts: whole seconds from 1 to 9223372036, the longest a Go duration holds.
+seconds_or_default() {
+  local value="${!1}"
+  if [[ -z "${value}" ]]; then
+    echo "$2"
+  elif [[ "${value}" =~ ^[1-9][0-9]{0,9}$ ]] && (( value <= 9223372036 )); then
+    echo "${value}"
+  else
+    echo "Invalid $1='${value}', using default $2" >&2
+    echo "$2"
+  fi
+}
+CLEANER_RESTART_INTERVAL_SECONDS=$(seconds_or_default CLEANER_RESTART_INTERVAL_SECONDS 10)
+CLEANER_SHUTDOWN_TIMEOUT_SECONDS=$(seconds_or_default CLEANER_SHUTDOWN_TIMEOUT_SECONDS 20)
+
+cleaner_supervisor() {
+  local pid="" rc=0 terminating=""
+  trap 'terminating=1; [[ -n "${pid}" ]] && kill -TERM "${pid}" 2>/dev/null' TERM
+  while [[ -z "${terminating}" ]]; do
+    dind-cleaner run --data-root "${DOCKERD_ACTUAL_DATA_ROOT}" --stat-dir "${DIND_VOLUME_STAT_DIR}" --pod-start "${POD_START_TS}" <&- &
+    pid=$!
+    [[ -n "${terminating}" ]] && kill -TERM "${pid}" 2>/dev/null
+    wait "${pid}"; rc=$?
+    while kill -0 "${pid}" 2>/dev/null; do wait "${pid}"; rc=$?; done
+    pid=""
+    [[ -n "${terminating}" || ${rc} -eq 0 ]] && break
+    echo "dind-cleaner exited with code ${rc}, restarting in ${CLEANER_RESTART_INTERVAL_SECONDS}s"
+    sleep "${CLEANER_RESTART_INTERVAL_SECONDS}" &
+    wait $!
+  done
+}
+
+# kill -0 would accept a reused PID, and inside a trap bash's job table can
+# still list a child that has already exited, so ask /proc instead. The
+# supervisor is a subshell of this script and carries its command line, so
+# this relies on the script being started under the name run.sh.
+cleaner_supervisor_running() {
+  [[ -n "${CLEANER_SUPERVISOR_PID}" ]] && grep -q 'run\.sh' "/proc/${CLEANER_SUPERVISOR_PID}/cmdline" 2>/dev/null
+}
 
 write_termination_message() {
   local availableDiskSpaceKb=$(df ${DOCKERD_DATA_ROOT} | awk 'NR==2 {print $4}')
@@ -66,26 +108,22 @@ sigterm_trap(){
    CURRENT_TS=$(date +%s)
    echo ${CURRENT_TS} > ${DIND_VOLUME_LAST_USED_TS_FILE}
 
-   #### Saving Current Docker events
-   DOCKER_EVENTS_DIR=${DIND_VOLUME_STAT_DIR}/events
-   mkdir -p ${DOCKER_EVENTS_DIR}
-   DOCKER_EVENTS_FILE="${DOCKER_EVENTS_DIR}"/${CURRENT_TS}
-   DOCKER_EVENTS_FORMAT='{{ json . }}'
-   echo -e "\nSaving current docker events to ${DOCKER_EVENTS_FILE} "
-   docker events --until 0s --format "${DOCKER_EVENTS_FORMAT}" > "${DOCKER_EVENTS_FILE}"
-
-   if [[ -n "${CLEANER_AGENT_PID}" ]]; then
-      echo "killing CLEANER_AGENT_PID ${CLEANER_AGENT_PID}"
-      kill $CLEANER_AGENT_PID
+   if cleaner_supervisor_running; then
+     echo "Stopping dind-cleaner, waiting up to ${CLEANER_SHUTDOWN_TIMEOUT_SECONDS}s for its shutdown routine"
+     kill -TERM "${CLEANER_SUPERVISOR_PID}" 2>/dev/null
+     # SECONDS counts whole seconds, so the wait ends up to one second
+     # before the bound; the cleaner's own deadline still comes first.
+     local stop_started=${SECONDS}
+     while cleaner_supervisor_running; do
+       if (( SECONDS - stop_started >= CLEANER_SHUTDOWN_TIMEOUT_SECONDS + 2 )); then
+         echo "dind-cleaner did not stop in time, killing it"
+         pkill -9 -x dind-cleaner
+         kill -9 "${CLEANER_SUPERVISOR_PID}" 2>/dev/null
+         break
+       fi
+       sleep 0.1
+     done
    fi
-
-   if [[ -n "${CLEAN_DOCKER}" ]]; then
-     echo "Starting Cleaner"
-     ${DIR}/cleaner/docker-clean.sh
-   fi
-
-   echo "Cleaning old events files"
-   find ${DOCKER_EVENTS_DIR} -type f -mtime +10 -exec rm -fv {} \;
 
    echo "killing MONITOR_PID ${MONITOR_PID}"
    kill $MONITOR_PID
@@ -145,6 +183,10 @@ do
 done
 
 #DOCKERD_PARAMS=""
+# With USE_DIND_IMAGES_LIB, DOCKERD_DATA_ROOT names the directory a library is
+# moved to, and the SIGTERM trap removes it. When no library is available
+# dockerd still runs on its default root, so the cleaner gets this instead.
+DOCKERD_ACTUAL_DATA_ROOT=${DOCKERD_DATA_ROOT}
 if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; then
    mkdir -p ${DIND_IMAGES_LIB_DIR}/../pods
    DOCKERD_DATA_ROOT=$(realpath ${DIND_IMAGES_LIB_DIR}/..)/pods/${POD_NAME}
@@ -157,11 +199,25 @@ if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; the
      mv $ii "${DOCKERD_DATA_ROOT}" && \
      DOCKERD_PARAMS="${DOCKERD_PARAMS} --data-root ${DOCKERD_DATA_ROOT}" && \
      export DOCKERD_DATA_ROOT && \
+     DOCKERD_ACTUAL_DATA_ROOT=${DOCKERD_DATA_ROOT} && \
      echo "Successfully moved ${ii} to ${DOCKERD_DATA_ROOT} " && \
      break
    done
 fi
 echo "DOCKERD_PARAMS = ${DOCKERD_PARAMS}"
+DOCKERD_CONFIG_FILE=/etc/docker/daemon.json
+DOCKERD_GENERATED_CONFIG_FILE=/run/dind-cleaner/daemon.json
+mkdir -p "$(dirname "${DOCKERD_GENERATED_CONFIG_FILE}")"
+rm -f "${DOCKERD_GENERATED_CONFIG_FILE}"
+if ! dind-cleaner daemon-config --input "${DOCKERD_CONFIG_FILE}" --output "${DOCKERD_GENERATED_CONFIG_FILE}" --data-root "${DOCKERD_ACTUAL_DATA_ROOT}"; then
+  echo "dind-cleaner daemon-config failed, starting dockerd with ${DOCKERD_CONFIG_FILE}"
+elif [[ -f "${DOCKERD_GENERATED_CONFIG_FILE}" ]]; then
+  if dockerd --validate --feature containerd-snapshotter=false --config-file "${DOCKERD_GENERATED_CONFIG_FILE}" ${DOCKERD_PARAMS}; then
+    DOCKERD_CONFIG_FILE="${DOCKERD_GENERATED_CONFIG_FILE}"
+  else
+    echo "dockerd rejected ${DOCKERD_GENERATED_CONFIG_FILE}, starting dockerd with ${DOCKERD_CONFIG_FILE}"
+  fi
+fi
 
 ### start docker with retry
 DOCKERD_PID_FILE=/var/run/docker.pid
@@ -214,10 +270,10 @@ do
 
   echo "Starting dockerd"
   if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
-    dockerd --feature containerd-snapshotter=false ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=false --config-file "${DOCKERD_CONFIG_FILE}" ${DOCKERD_PARAMS} <&- &
   else
     # Explicitly set --cgroup-parent to prevent DinD containers escaping the pod cgroup on cgroup v2.
-    dockerd --feature containerd-snapshotter=false --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=false --config-file "${DOCKERD_CONFIG_FILE}" --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
   fi
 
   echo "Waiting at most 20s for docker pid"
@@ -255,10 +311,10 @@ done
 ${DIR}/monitor/start.sh  <&- &
 MONITOR_PID=$!
 
-# Starting cleaner agent
-if [[ -z "${DISABLE_CLEANER_AGENT}" && -z "${SIGTERM}" ]]; then
-  ${DIR}/cleaner/cleaner-agent.sh  <&- &
-  CLEANER_AGENT_PID=$!
+# Starting cleaner
+if [[ -z "${SIGTERM}" ]]; then
+  cleaner_supervisor &
+  CLEANER_SUPERVISOR_PID=$!
 fi
 
 DOCKERD_PID=$(cat /var/run/docker.pid)

@@ -3,13 +3,13 @@ FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:bf1266761bd7284f31bbf
 
 
 FROM golang AS cleaner
-COPY cleaner/dind-cleaner/* /go/src/github.com/codefresh-io/dind-cleaner/
 WORKDIR /go/src/github.com/codefresh-io/dind-cleaner/
-RUN go mod tidy
-COPY cleaner/dind-cleaner/cmd ./cmd/
+COPY dind-cleaner/go.mod dind-cleaner/go.sum ./
+RUN go mod download
+COPY dind-cleaner/cmd ./cmd/
+COPY dind-cleaner/internal ./internal/
 RUN CGO_ENABLED=0 go build -o /usr/local/bin/dind-cleaner ./cmd \
-  && chmod +x /usr/local/bin/dind-cleaner \
-  && rm -rf /go/*
+  && rm -rf /go/pkg
 
 
 FROM golang AS bbolt
@@ -45,5 +45,7 @@ COPY --from=node-exporter /usr/bin/node_exporter /bin/
 COPY --from=bbolt /go/bin/bbolt /bin/
 COPY --from=cleaner /usr/local/bin/dind-cleaner /bin/
 WORKDIR /dind
-ADD . /dind
+COPY run.sh ./
+COPY docker ./docker/
+COPY monitor ./monitor/
 ENTRYPOINT ["./run.sh"]
