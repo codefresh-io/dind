@@ -1,5 +1,5 @@
 # DHI source: https://hub.docker.com/repository/docker/octopusdeploy/dhi-golang
-FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:a76849b53b06b671dff57ebea6a83206c54a74e5fbd27ba365b9e2dc94a18195 AS golang
+FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:bf1266761bd7284f31bbfdcde647fda676f725c69038927eb552a17825f8cea2 AS golang
 
 
 FROM golang AS cleaner
@@ -23,11 +23,11 @@ RUN apk add --no-cache shadow-subids slirp4netns fuse-overlayfs
 
 
 # DHI source: https://hub.docker.com/repository/docker/octopusdeploy/dhi-node-exporter
-FROM octopusdeploy/dhi-node-exporter:1.13.1-alpine3.24@sha256:7f7dc3854a9fd6b908908f1c36b12ba03836662a9bc1259427583390c09f17de AS node-exporter
+FROM octopusdeploy/dhi-node-exporter:1.13.1-alpine3.24@sha256:b61294d85447ad7e38f9f95b662f041e8fe97214f30e51cc880d78106221bd4f AS node-exporter
 
 
 # DHI source: https://hub.docker.com/repository/docker/octopusdeploy/dhi-docker-dind
-FROM octopusdeploy/dhi-docker-dind:29.10.1-alpine_cf-classic-dind-rootless@sha256:b2f467c2f347af066bc8fd9d9648a103a02c54b304014eadc2d59b02fbf9e579 AS prod
+FROM octopusdeploy/dhi-docker-dind:29.10.1-alpine_cf-classic-dind-rootless@sha256:12f7021593b12de769aec82fbaaa2a7f0a8470f1782d5fb6ae91b37512c8ec2a AS prod
 USER root
 # The DHI image ships dind's modprobe wrapper at /usr/bin/modprobe, so the wrapper's final
 # `exec modprobe` (with /usr/local stripped from PATH) resolves to itself and loops forever.
