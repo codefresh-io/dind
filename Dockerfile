@@ -1,5 +1,5 @@
 # DHI source: https://hub.docker.com/repository/docker/octopusdeploy/dhi-golang
-FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:bf1266761bd7284f31bbfdcde647fda676f725c69038927eb552a17825f8cea2 AS golang
+FROM octopusdeploy/dhi-golang:1.27.4-alpine3.24-dev@sha256:4704447ec7de0d76a2fab4bc8075a08cd93032a1ce20316399bbca74f1b1bce3 AS golang
 
 
 FROM golang AS cleaner
@@ -25,7 +25,7 @@ FROM octopusdeploy/dhi-node-exporter:1.13.1-alpine3.24@sha256:b61294d85447ad7e38
 
 
 # DHI source: https://hub.docker.com/repository/docker/octopusdeploy/dhi-docker-dind
-FROM octopusdeploy/dhi-docker-dind:29.10.1-alpine_cf-classic-dind@sha256:d85e7e9bea4661981c04e40ed747b2eade888186df30916b5ab1cc5f3b1bddc2 AS prod
+FROM octopusdeploy/dhi-docker-dind:29.10.1-alpine_cf-classic-dind@sha256:184b2e3e9ecc60f736d7c8b72a4d631d4ba6a149978942f8d1fb8387e233e8a8 AS prod
 # DHI images declare no volumes. Without one the data root sits on the container's overlay filesystem, where overlay2 cannot be mounted.
 VOLUME /var/lib/docker
 # The DHI image ships dind's modprobe wrapper at /usr/bin/modprobe, so the wrapper's final
