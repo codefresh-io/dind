@@ -161,6 +161,21 @@ if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; the
      break
    done
 fi
+
+# gVisor sandbox: dockerd must run without iptables, so set up NAT for the nested containers here.
+# Ref: https://gvisor.dev/docs/tutorials/docker-in-gvisor/
+# Ref: https://github.com/google/gvisor/blob/master/images/basic/docker/start-dockerd.sh
+if [[ -n "${USE_GVISOR_NETWORK}" && "${USE_GVISOR_NETWORK}" != "false" ]]; then
+  GVISOR_DEV=$(ip route | awk '$1 == "default" { for (i = 2; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+  GVISOR_ADDR=$(ip -4 addr show dev "${GVISOR_DEV}" | awk '$1 == "inet" { split($2, a, "/"); print a[1]; exit }')
+  # Match the pod MTU, so that packets between the nested bridge and the pod interface are not fragmented.
+  GVISOR_MTU=$(ip link show dev "${GVISOR_DEV}" | awk '{ for (i = 1; i < NF; i++) if ($i == "mtu") { print $(i + 1); exit } }')
+  echo "USE_GVISOR_NETWORK is set - dev: ${GVISOR_DEV}, addr: ${GVISOR_ADDR}, mtu: ${GVISOR_MTU}"
+  echo 1 > /proc/sys/net/ipv4/ip_forward
+  iptables -t nat -A POSTROUTING -o "${GVISOR_DEV}" -p tcp -j SNAT --to-source "${GVISOR_ADDR}"
+  iptables -t nat -A POSTROUTING -o "${GVISOR_DEV}" -p udp -j SNAT --to-source "${GVISOR_ADDR}"
+  DOCKERD_PARAMS="${DOCKERD_PARAMS} --iptables=false --ip6tables=false ${GVISOR_MTU:+--mtu=${GVISOR_MTU}}"
+fi
 echo "DOCKERD_PARAMS = ${DOCKERD_PARAMS}"
 
 ### start docker with retry
@@ -168,6 +183,9 @@ DOCKERD_PID_FILE=/var/run/docker.pid
 DOCKERD_PID_MAXWAIT=${DOCKERD_PID_MAXWAIT:-20}
 DOCKERD_LOCK_MAXWAIT=${DOCKERD_LOCK_MAXWAIT:-60}
 DOCKER_UP_MAXWAIT=${DOCKERD_UP_MAXWAIT:-90}
+# Set to "true" to use the containerd image store instead of the graph driver.
+# The containerd image store skips xattrs that the filesystem does not support, for example "security.capability" in gVisor.
+DOCKERD_CONTAINERD_SNAPSHOTTER=${DOCKERD_CONTAINERD_SNAPSHOTTER:-false}
 while true
 do
   [[ -n "${SIGTERM}" ]] && break
@@ -214,10 +232,10 @@ do
 
   echo "Starting dockerd"
   if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
-    dockerd --feature containerd-snapshotter=false ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=${DOCKERD_CONTAINERD_SNAPSHOTTER} ${DOCKERD_PARAMS} <&- &
   else
     # Explicitly set --cgroup-parent to prevent DinD containers escaping the pod cgroup on cgroup v2.
-    dockerd --feature containerd-snapshotter=false --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=${DOCKERD_CONTAINERD_SNAPSHOTTER} --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
   fi
 
   echo "Waiting at most 20s for docker pid"
