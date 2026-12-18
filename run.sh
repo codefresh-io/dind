@@ -162,15 +162,19 @@ if [[ -n "${USE_DIND_IMAGES_LIB}" && "${USE_DIND_IMAGES_LIB}" != "false" ]]; the
    done
 fi
 
-# gVisor sandbox: dockerd must run without iptables, so set up NAT for the nested containers here.
+# gVisor sandbox setup. Use it only in gVisor: in a privileged runc container, the maxkeys write changes the host setting.
 # Ref: https://gvisor.dev/docs/tutorials/docker-in-gvisor/
 # Ref: https://github.com/google/gvisor/blob/master/images/basic/docker/start-dockerd.sh
-if [[ -n "${USE_GVISOR_NETWORK}" && "${USE_GVISOR_NETWORK}" != "false" ]]; then
+if [[ -n "${USE_GVISOR}" && "${USE_GVISOR}" != "false" ]]; then
+  # gVisor limits the number of keys to 200 and never frees them, and runc creates a session keyring for each container.
+  # Set the Linux default for root (kernel.keys.root_maxkeys).
+  echo 1000000 > /proc/sys/kernel/keys/maxkeys
+  # dockerd must run without iptables, so set up NAT for the nested containers here.
   GVISOR_DEV=$(ip route | awk '$1 == "default" { for (i = 2; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
   GVISOR_ADDR=$(ip -4 addr show dev "${GVISOR_DEV}" | awk '$1 == "inet" { split($2, a, "/"); print a[1]; exit }')
   # Match the pod MTU, so that packets between the nested bridge and the pod interface are not fragmented.
   GVISOR_MTU=$(ip link show dev "${GVISOR_DEV}" | awk '{ for (i = 1; i < NF; i++) if ($i == "mtu") { print $(i + 1); exit } }')
-  echo "USE_GVISOR_NETWORK is set - dev: ${GVISOR_DEV}, addr: ${GVISOR_ADDR}, mtu: ${GVISOR_MTU}"
+  echo "USE_GVISOR is set - maxkeys: $(cat /proc/sys/kernel/keys/maxkeys), dev: ${GVISOR_DEV}, addr: ${GVISOR_ADDR}, mtu: ${GVISOR_MTU}"
   echo 1 > /proc/sys/net/ipv4/ip_forward
   iptables -t nat -A POSTROUTING -o "${GVISOR_DEV}" -p tcp -j SNAT --to-source "${GVISOR_ADDR}"
   iptables -t nat -A POSTROUTING -o "${GVISOR_DEV}" -p udp -j SNAT --to-source "${GVISOR_ADDR}"
