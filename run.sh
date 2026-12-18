@@ -183,6 +183,9 @@ DOCKERD_PID_FILE=/var/run/docker.pid
 DOCKERD_PID_MAXWAIT=${DOCKERD_PID_MAXWAIT:-20}
 DOCKERD_LOCK_MAXWAIT=${DOCKERD_LOCK_MAXWAIT:-60}
 DOCKER_UP_MAXWAIT=${DOCKERD_UP_MAXWAIT:-90}
+# Set to "true" to use the containerd image store instead of the graph driver.
+# The containerd image store skips xattrs that the filesystem does not support, for example "security.capability" in gVisor.
+DOCKERD_CONTAINERD_SNAPSHOTTER=${DOCKERD_CONTAINERD_SNAPSHOTTER:-false}
 while true
 do
   [[ -n "${SIGTERM}" ]] && break
@@ -229,10 +232,10 @@ do
 
   echo "Starting dockerd"
   if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
-    dockerd --feature containerd-snapshotter=false ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=${DOCKERD_CONTAINERD_SNAPSHOTTER} ${DOCKERD_PARAMS} <&- &
   else
     # Explicitly set --cgroup-parent to prevent DinD containers escaping the pod cgroup on cgroup v2.
-    dockerd --feature containerd-snapshotter=false --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
+    dockerd --feature containerd-snapshotter=${DOCKERD_CONTAINERD_SNAPSHOTTER} --cgroup-parent "${CURRENT_CGROUP}/codefresh-dind" ${DOCKERD_PARAMS} <&- &
   fi
 
   echo "Waiting at most 20s for docker pid"
